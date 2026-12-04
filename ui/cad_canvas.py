@@ -56,6 +56,108 @@ class BundlePatternFactory:
 
         return QBrush(pixmap)
 
+
+class FixtureGraphicsItem(QGraphicsItemGroup):
+    """Renders a point fixture (clip, grommet, tie, label) along a bundle with dimension/tolerance callouts."""
+
+    def __init__(self, fixture_data: dict, bundle_data: dict, parent_bundle_item: QGraphicsItem):
+        super().__init__(parent_bundle_item)
+        self.fixture_data = fixture_data
+        self.bundle_data = bundle_data
+
+        self.setFlag(QGraphicsItem.ItemIsSelectable)
+        self.setZValue(3)  # Render above bundle base line and coverings
+
+        self.symbol_item = QGraphicsRectItem(self)
+        self.marker_line = QGraphicsLineItem(self)
+        self.callout_text = QGraphicsTextItem(self)
+        self.callout_text.setFont(QFont("Segoe UI", 7, QFont.Bold))
+        self.callout_text.setDefaultTextColor(QColor(44, 62, 80))
+
+        self._build_visuals()
+
+    def _build_visuals(self):
+        ftype = self.fixture_data.get("fixture_type", "CLIP").upper()
+        part_num = self.fixture_data.get("part_number", "")
+        offset_mm = self.fixture_data.get("offset_mm", 0.0)
+        tol_p = self.fixture_data.get("tol_plus_mm", 2.0)
+        tol_m = self.fixture_data.get("tol_minus_mm", 2.0)
+        orientation = self.fixture_data.get("orientation", "front")
+        is_ref = self.fixture_data.get("is_reference", False)
+
+        # Style symbol by fixture_type
+        if ftype == "GROMMET":
+            self.symbol_item.setRect(-7, -11, 14, 22)
+            self.symbol_item.setBrush(QBrush(QColor(44, 62, 80)))
+            self.symbol_item.setPen(QPen(QColor(230, 126, 34), 2))
+        elif ftype == "TIE":
+            self.symbol_item.setRect(-2, -9, 4, 18)
+            self.symbol_item.setBrush(QBrush(QColor(39, 174, 96)))
+            self.symbol_item.setPen(QPen(QColor(30, 132, 73), 1.5))
+        elif ftype == "LABEL":
+            self.symbol_item.setRect(-10, -7, 20, 14)
+            self.symbol_item.setBrush(QBrush(QColor(241, 196, 15)))
+            self.symbol_item.setPen(QPen(QColor(183, 149, 11), 1.5))
+        else:  # Default: CLIP
+            self.symbol_item.setRect(-6, -9, 12, 18)
+            self.symbol_item.setBrush(QBrush(QColor(52, 152, 219)))
+            self.symbol_item.setPen(QPen(QColor(31, 97, 141), 1.5))
+
+        # Witness tick pointing below the bundle to the dimension callout
+        self.marker_line.setLine(0, 9, 0, 22)
+        self.marker_line.setPen(QPen(QColor(127, 140, 141), 1, Qt.DashLine))
+
+        dim_str = f"({offset_mm:.1f} mm)" if is_ref else f"{offset_mm:.1f} +{tol_p:.1f}/-{tol_m:.1f}"
+        label_lines = [f"[{ftype}] {part_num}", f"{dim_str} ({orientation})"]
+        self.callout_text.setPlainText("\n".join(label_lines))
+
+    def update_transform(self, p1: QPointF, p2: QPointF):
+        """Positions and rotates the fixture along segment p1->p2 using anchor_node_id and offset_mm."""
+        dx = p2.x() - p1.x()
+        dy = p2.y() - p1.y()
+        px_len = math.hypot(dx, dy)
+        if px_len < 1e-5:
+            return
+
+        total_mm = self.bundle_data.get("length_mm", 0.0)
+        offset_mm = self.fixture_data.get("offset_mm", 0.0)
+        anchor_id = self.fixture_data.get("anchor_node_id")
+
+        if total_mm > 0:
+            ratio = max(0.0, min(1.0, offset_mm / total_mm))
+        else:
+            ratio = 0.5
+
+        # Invert ratio if anchored to end_node_id instead of start_node_id
+        if anchor_id == self.bundle_data.get("end_node_id"):
+            ratio = 1.0 - ratio
+
+        fx = p1.x() + dx * ratio
+        fy = p1.y() + dy * ratio
+        self.setPos(fx, fy)
+
+        angle_deg = math.degrees(math.atan2(dy, dx))
+        self.symbol_item.setRotation(angle_deg)
+        self.marker_line.setRotation(angle_deg)
+
+        # Keep callout text upright (-90 to +90 deg) below the bundle
+        text_angle = angle_deg
+        if text_angle > 90:
+            text_angle -= 180
+        elif text_angle < -90:
+            text_angle += 180
+
+        nx = -dy / px_len
+        ny = dx / px_len
+        text_rect = self.callout_text.boundingRect()
+        self.callout_text.setTransformOriginPoint(text_rect.center())
+        self.callout_text.setRotation(text_angle)
+        # Place below bundle (opposite side of bundle length label, which sits at -14 px)
+        self.callout_text.setPos(
+            -nx * 24.0 - text_rect.width() / 2.0,
+            -ny * 24.0 - text_rect.height() / 2.0
+        )
+        
 class ConnectorTableGraphicsItem(QGraphicsRectItem):
     """Visual table attached to a connector or splice junction node displaying pin/wire mappings and sides."""
     
@@ -103,9 +205,7 @@ class ConnectorTableGraphicsItem(QGraphicsRectItem):
                     {"id": "wire_id", "label": "Wire", "width": 60},
                     {"id": "color", "label": "Color", "width": 45}
                 ]
-        row_data_list = []
-        if is_junction:
-            row_data_list = []
+
         row_data_list = []
         if is_junction:
             node_id = self.node_data.get("node_id")
@@ -440,26 +540,58 @@ class BundleGraphicsItem(QGraphicsLineItem):
         self.bundle_data = bundle_data
         self.canvas_ref = canvas_ref
         self.editor = None
-        
+        self.fixture_items = []
+
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setLine(start_pos.x(), start_pos.y(), end_pos.x(), end_pos.y())
-        
-        # Calculate angle for pattern transformation
+
         dx = end_pos.x() - start_pos.x()
         dy = end_pos.y() - start_pos.y()
         self.angle_deg = math.degrees(math.atan2(dy, dx))
-        
-        # Create branch length label (shows length only)
+
+        # Base uncoated bundle pen
+        self.base_pen = QPen(QColor(127, 140, 141), 8, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+        self.setPen(self.base_pen)
+
+        # Branch length label
         length = self.bundle_data.get("length_mm", 0.0)
         self.label_item = QGraphicsTextItem(f"{length:.1f} mm", self)
         self.label_item.setFont(QFont("Segoe UI", 8, QFont.Bold))
         self.label_item.setDefaultTextColor(QColor(44, 62, 80))
-        
-        # Position label at midpoint of the line
-        self._update_label_position()
-        self.update_covering_style()
-        self.setAcceptedMouseButtons(Qt.LeftButton | Qt.RightButton)
 
+        self._rebuild_fixtures()
+        self.update_endpoints(start_pos, end_pos)
+        self.setAcceptedMouseButtons(Qt.LeftButton | Qt.RightButton)
+    def _rebuild_fixtures(self):
+        """Creates FixtureGraphicsItem children for all fixtures stored on this bundle."""
+        for f_item in self.fixture_items:
+            if f_item.scene():
+                f_item.scene().removeItem(f_item)
+        self.fixture_items.clear()
+
+        for fx in self.bundle_data.get("fixtures", []):
+            f_item = FixtureGraphicsItem(fx, self.bundle_data, self)
+            self.fixture_items.append(f_item)
+    def _get_covering_pen(self, cov: dict) -> QPen:
+        """Builds a rotated pattern pen for a single covering dictionary."""
+        part_num = (cov.get("part_number") or cov.get("covering_part_number") or "").upper()
+        pattern_transform = QTransform().rotate(self.angle_deg)
+
+        if "CORR" in part_num:
+            brush = BundlePatternFactory.create_corrugated_pattern()
+            brush.setTransform(pattern_transform)
+            return QPen(brush, 14, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+        elif "SLV" in part_num or "PVC" in part_num:
+            brush = BundlePatternFactory.create_pvc_pattern()
+            brush.setTransform(pattern_transform)
+            return QPen(brush, 11, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+        elif "TAPE" in part_num:
+            brush = BundlePatternFactory.create_tape_pattern()
+            brush.setTransform(pattern_transform)
+            return QPen(brush, 9, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+
+        return QPen(QColor(52, 73, 94), 10, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
+    
     def contextMenuEvent(self, event):
         """Displays the right-click context menu for bundle options."""
         menu = QMenu()
@@ -518,47 +650,40 @@ class BundleGraphicsItem(QGraphicsLineItem):
 
 
     def update_covering_style(self):
-        """Applies normal covering styles and saves base pen."""
-        coverings = self.bundle_data.get("coverings", [])
-        line_width = 8
-        base_color = QColor(127, 140, 141)
-        pen = QPen(base_color, line_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-        
-        if coverings:
-            primary_cov = coverings[0].get("part_number", "").upper()
-            pattern_transform = QTransform().rotate(self.angle_deg)
-            
-            if "CORR" in primary_cov:
-                line_width = 14
-                brush = BundlePatternFactory.create_corrugated_pattern()
-                brush.setTransform(pattern_transform)
-                pen = QPen(brush, line_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            elif "SLV" in primary_cov or "PVC" in primary_cov:
-                line_width = 11
-                brush = BundlePatternFactory.create_pvc_pattern()
-                brush.setTransform(pattern_transform)
-                pen = QPen(brush, line_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-            elif "TAPE" in primary_cov:
-                line_width = 9
-                brush = BundlePatternFactory.create_tape_pattern()
-                brush.setTransform(pattern_transform)
-                pen = QPen(brush, line_width, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
-
-        self.base_pen = pen
-        self.setPen(pen)
+        """Triggers repaint when coverings are modified."""
+        self.update()
 
     def paint(self, painter, option, widget=None):
-        """Suppresses the default dotted selection box and highlights via branch pen."""
-        # Remove State_Selected so Qt doesn't draw the dotted bounding rectangle
+        """Draws selection glow, base uncoated bundle, and partial covering intervals [start_ratio, end_ratio]."""
         option.state &= ~QStyle.State_Selected
-        
+        line = self.line()
+        p1, p2 = line.p1(), line.p2()
+        dx = p2.x() - p1.x()
+        dy = p2.y() - p1.y()
+        self.angle_deg = math.degrees(math.atan2(dy, dx))
+
+        # 1. Selection glow underneath everything
         if self.isSelected():
-            # Highlight branch with a glowing accent pen when selected
-            highlight_pen = QPen(QColor(41, 128, 185), self.base_pen.width() + 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            highlight_pen = QPen(QColor(41, 128, 185), 18, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             painter.setPen(highlight_pen)
-            painter.drawLine(self.line())
-            
-        super().paint(painter, option, widget)
+            painter.drawLine(line)
+
+        # 2. Full-length base core bundle
+        painter.setPen(self.base_pen)
+        painter.drawLine(line)
+
+        # 3. Partial covering segments using start_ratio and end_ratio
+        for cov in self.bundle_data.get("coverings", []):
+            s = max(0.0, min(1.0, float(cov.get("start_ratio", 0.0))))
+            e = max(0.0, min(1.0, float(cov.get("end_ratio", 1.0))))
+            if e <= s:
+                continue
+
+            seg_start = QPointF(p1.x() + dx * s, p1.y() + dy * s)
+            seg_end = QPointF(p1.x() + dx * e, p1.y() + dy * e)
+
+            painter.setPen(self._get_covering_pen(cov))
+            painter.drawLine(seg_start, seg_end)
 
     def mouseDoubleClickEvent(self, event):
         """Opens an inline QLineEdit text input right over the canvas to edit branch length."""
@@ -622,37 +747,39 @@ class BundleGraphicsItem(QGraphicsLineItem):
                         
         self.editor.editingFinished.connect(commit_length)
     def update_endpoints(self, p1: QPointF, p2: QPointF):
-        """Updates line geometry, matches bundle rotation, and normalizes angle to stay upright."""
+        """Updates line geometry, label position, partial covering angle, and attached fixtures."""
         self.setLine(p1.x(), p1.y(), p2.x(), p2.y())
-        
+
         mid_x = (p1.x() + p2.x()) / 2.0
         mid_y = (p1.y() + p2.y()) / 2.0
-        
+
         dx = p2.x() - p1.x()
         dy = p2.y() - p1.y()
         length = math.hypot(dx, dy)
-        
+
         if length > 0:
-            # Calculate angle in degrees
-            angle_deg = math.degrees(math.atan2(dy, dx))
-            
-            # Normalize angle to the range [-90, 90] so text stays upright and readable
-            if angle_deg > 90:
-                angle_deg -= 180
-            elif angle_deg < -90:
-                angle_deg += 180
-                
-            self.label_item.setRotation(angle_deg)
-            
-            # Compute perpendicular normal vector for clean offset x (e.g., 14 pixels above the line)
+            self.angle_deg = math.degrees(math.atan2(dy, dx))
+            label_angle = self.angle_deg
+            if label_angle > 90:
+                label_angle -= 180
+            elif label_angle < -90:
+                label_angle += 180
+
+            self.label_item.setRotation(label_angle)
+
             nx = -dy / length
             ny = dx / length
             offset_dist = 14.0
-            
-            # Center transformation origin for proper rotation
+
             self.label_item.setTransformOriginPoint(self.label_item.boundingRect().center())
-            self.label_item.setPos(mid_x + nx * offset_dist - self.label_item.boundingRect().width() / 2, 
-                              mid_y + ny * offset_dist - self.label_item.boundingRect().height() / 2)
+            self.label_item.setPos(
+                mid_x + nx * offset_dist - self.label_item.boundingRect().width() / 2,
+                mid_y + ny * offset_dist - self.label_item.boundingRect().height() / 2
+            )
+
+        # Reposition all fixtures along the updated bundle vector
+        for f_item in self.fixture_items:
+            f_item.update_transform(p1, p2)
 
 
 class WireGraphicsItem(QGraphicsItemGroup):

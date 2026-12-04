@@ -74,17 +74,116 @@ class HarnessProjectModel:
                 node[key]["y"] = y
                 break
 
-    def add_bundle(self, bundle_id: str, start_node_id: str, end_node_id: str, length_mm: float = 0.0, coverings: Optional[list] = None):
-        """Adds a physical bundle segment with support for assigned protective coverings."""
+    def add_bundle(
+        self,
+        bundle_id: str,
+        start_node_id: str,
+        end_node_id: str,
+        length_mm: float = 0.0,
+        coverings: Optional[list] = None,
+        fixtures: Optional[list] = None
+    ):
+        """Adds a physical bundle segment with support for protective coverings and point fixtures."""
         bundle = {
             "bundle_id": bundle_id,
             "start_node_id": start_node_id,
             "end_node_id": end_node_id,
             "length_mm": length_mm,
-            "coverings": coverings or []  # List of dicts: e.g., [{"part_number": "CORR-NW-10", "start_ratio": 0.0, "end_ratio": 1.0}]
+            "coverings": coverings or [],
+            "fixtures": fixtures or []
         }
         self.data["bundles"].append(bundle)
         return bundle
+    def _split_fixtures(
+        self,
+        fixtures: List[dict],
+        start_node_id: str,
+        end_node_id: str,
+        mid_node_id: str,
+        len_1: float,
+        len_2: float
+    ) -> Tuple[List[dict], List[dict]]:
+        """Partitions and re-anchors bundle fixtures when a bundle is split at mid_node_id."""
+        fix_1: List[dict] = []
+        fix_2: List[dict] = []
+
+        for fx in fixtures:
+            f_copy = copy.deepcopy(fx)
+            anchor = f_copy.get("anchor_node_id")
+            offset = f_copy.get("offset_mm", 0.0)
+
+            if anchor == start_node_id:
+                if offset <= len_1:
+                    fix_1.append(f_copy)
+                else:
+                    f_copy["anchor_node_id"] = mid_node_id
+                    f_copy["offset_mm"] = round(offset - len_1, 1)
+                    fix_2.append(f_copy)
+            elif anchor == end_node_id:
+                if offset <= len_2:
+                    fix_2.append(f_copy)
+                else:
+                    f_copy["anchor_node_id"] = mid_node_id
+                    f_copy["offset_mm"] = round(offset - len_2, 1)
+                    fix_1.append(f_copy)
+            else:
+                # Fallback if anchor was unrecognized: default to first segment
+                fix_1.append(f_copy)
+
+        return fix_1, fix_2
+    def add_bundle_fixture(
+        self,
+        bundle_id: str,
+        fixture_id: str,
+        part_number: str,
+        anchor_node_id: str,
+        offset_mm: float,
+        tol_plus_mm: float = 2.0,
+        tol_minus_mm: float = 2.0,
+        fixture_type: str = "CLIP",
+        orientation: str = "front",
+        is_reference: bool = False
+    ) -> dict:
+        """Attaches a dimensioned fixture (clip, grommet, tie, label) anchored to one end of a bundle."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            raise ValueError(f"Bundle '{bundle_id}' does not exist.")
+
+        if anchor_node_id not in (bundle["start_node_id"], bundle["end_node_id"]):
+            raise ValueError(
+                f"anchor_node_id '{anchor_node_id}' must be either start_node_id "
+                f"('{bundle['start_node_id']}') or end_node_id ('{bundle['end_node_id']}')."
+            )
+
+        norm_orientation = orientation.lower().strip() if orientation else "front"
+        if norm_orientation not in self.VALID_ORIENTATIONS:
+            raise ValueError(
+                f"Invalid orientation '{orientation}'. Must be one of {self.VALID_ORIENTATIONS}."
+            )
+
+        fixture = {
+            "fixture_id": fixture_id,
+            "fixture_type": fixture_type.upper().strip(),
+            "part_number": part_number,
+            "anchor_node_id": anchor_node_id,
+            "offset_mm": float(offset_mm),
+            "tol_plus_mm": float(tol_plus_mm),
+            "tol_minus_mm": float(tol_minus_mm),
+            "orientation": norm_orientation,
+            "is_reference": bool(is_reference)
+        }
+        bundle.setdefault("fixtures", []).append(fixture)
+        return fixture
+
+    def remove_bundle_fixture(self, bundle_id: str, fixture_id: str) -> bool:
+        """Removes a fixture by ID from a bundle."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return False
+
+        orig_len = len(bundle.get("fixtures", []))
+        bundle["fixtures"] = [f for f in bundle.get("fixtures", []) if f.get("fixture_id") != fixture_id]
+        return len(bundle["fixtures"]) < orig_len
     def add_cable(self, cable_id: str, signal_name: str, part_number: str, 
                   cable_type: str, endpoints: List[dict], routed_bundle_ids: List[str], 
                   conductors: List[dict], has_shield: bool = True, drain_wire_connected: bool = True):
@@ -274,9 +373,13 @@ class HarnessProjectModel:
 
         b1_id = f"BUN-{uuid.uuid4().hex[:4].upper()}"
         b2_id = f"BUN-{uuid.uuid4().hex[:4].upper()}"
-
-        self.add_bundle(b1_id, start_node_id, junction_node_id, len_1, coverings=cov_1)
-        self.add_bundle(b2_id, junction_node_id, end_node_id, len_2, coverings=cov_2)
+        original_fixtures = bundle_to_break.get("fixtures", [])
+        fix_1, fix_2 = self._split_fixtures(
+            original_fixtures, start_node_id, end_node_id, junction_node_id, len_1, len_2
+        )
+        self.add_bundle(b1_id, start_node_id, junction_node_id, len_1, coverings=cov_1, fixtures=fix_1)
+        self.add_bundle(b2_id, junction_node_id, end_node_id, len_2, coverings=cov_2, fixtures=fix_2)
+        
 
         # Update routed paths for wires and cables, respecting traversal direction
         for collection_key in ("wires", "cables"):
@@ -352,7 +455,9 @@ class HarnessProjectModel:
                 b["start_node_id"] = target_id
             if b["end_node_id"] == source_id:
                 b["end_node_id"] = target_id
-
+            for fx in b.get("fixtures", []):
+                if fx.get("anchor_node_id") == source_id:
+                    fx["anchor_node_id"] = target_id
             # If a bundle bridged source_id and target_id, it is now a zero-length collapsed edge
             if b["start_node_id"] == b["end_node_id"]:
                 collapsed_bundle_ids.add(b["bundle_id"])
@@ -469,8 +574,13 @@ class HarnessProjectModel:
         b1_id = f"BUN-{uuid.uuid4().hex[:4].upper()}"
         b2_id = f"BUN-{uuid.uuid4().hex[:4].upper()}"
 
-        self.add_bundle(b1_id, start_node_id, node_id, len_1, coverings=cov_1)
-        self.add_bundle(b2_id, node_id, end_node_id, len_2, coverings=cov_2)
+        original_fixtures = bundle_to_break.get("fixtures", [])
+        
+        fix_1, fix_2 = self._split_fixtures(
+            original_fixtures, start_node_id, end_node_id, node_id, len_1, len_2
+        )
+        self.add_bundle(b1_id, start_node_id, node_id, len_1, coverings=cov_1, fixtures=fix_1)
+        self.add_bundle(b2_id, node_id, end_node_id, len_2, coverings=cov_2, fixtures=fix_2)
 
         for collection_key in ("wires", "cables"):
             for item in self.data.get(collection_key, []):
