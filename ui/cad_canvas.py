@@ -1,14 +1,18 @@
 from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsTextItem, QGraphicsItem,
                                 QGraphicsLineItem,QGraphicsEllipseItem,QGraphicsItemGroup,QStyle,QLineEdit,
-                                 QMenu, QInputDialog, QMessageBox,QDialog)
+                                 QMenu, QInputDialog, QMessageBox,QDialog,QFormLayout, QComboBox, QDoubleSpinBox, 
+                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem)
 from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint
-from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform
+from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF
 from core.harness_model import HarnessProjectModel
 import math
 from copy import deepcopy
 from database import DatabaseManager
 from commands.harness_commands import MergeCommand
 from ui.bundle_dialog import BundlePropertiesDialog
+import uuid
+from typing import Optional
+
 class BundlePatternFactory:
     """Generates seamlessly repeating pixmap patterns for harness bundle covering"""
 
@@ -56,7 +60,77 @@ class BundlePatternFactory:
 
         return QBrush(pixmap)
 
+class FixtureDialog(QDialog):
+    """Modal dialog for configuring a point fixture (clip, grommet, tie, label) on a bundle."""
 
+    def __init__(self, bundle_data: dict, node_ref_map: dict, default_anchor_id: str,
+                 default_offset_mm: float, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Add Fixture to {bundle_data.get('bundle_id', 'Bundle')}")
+        self.setMinimumWidth(320)
+
+        layout = QFormLayout(self)
+
+        self.type_combo = QComboBox()
+        self.type_combo.addItems(["CLIP", "GROMMET", "TIE", "LABEL"])
+        layout.addRow("Fixture Type:", self.type_combo)
+
+        self.part_input = QLineEdit()
+        self.part_input.setPlaceholderText("e.g., CLP-1420-BLK")
+        layout.addRow("Part Number:", self.part_input)
+
+        self.anchor_combo = QComboBox()
+        start_id = bundle_data.get("start_node_id", "")
+        end_id = bundle_data.get("end_node_id", "")
+        self.anchor_combo.addItem(f"{node_ref_map.get(start_id, start_id)} (Start)", start_id)
+        self.anchor_combo.addItem(f"{node_ref_map.get(end_id, end_id)} (End)", end_id)
+        if default_anchor_id == end_id:
+            self.anchor_combo.setCurrentIndex(1)
+        layout.addRow("Anchor Node:", self.anchor_combo)
+
+        max_len = max(10000.0, float(bundle_data.get("length_mm", 0.0)))
+        self.offset_spin = QDoubleSpinBox()
+        self.offset_spin.setRange(0.0, max_len)
+        self.offset_spin.setDecimals(1)
+        self.offset_spin.setSuffix(" mm")
+        self.offset_spin.setValue(round(default_offset_mm, 1))
+        layout.addRow("Offset:", self.offset_spin)
+
+        self.tol_plus_spin = QDoubleSpinBox()
+        self.tol_plus_spin.setRange(0.0, 100.0)
+        self.tol_plus_spin.setDecimals(1)
+        self.tol_plus_spin.setValue(2.0)
+        layout.addRow("Tolerance (+ mm):", self.tol_plus_spin)
+
+        self.tol_minus_spin = QDoubleSpinBox()
+        self.tol_minus_spin.setRange(0.0, 100.0)
+        self.tol_minus_spin.setDecimals(1)
+        self.tol_minus_spin.setValue(2.0)
+        layout.addRow("Tolerance (- mm):", self.tol_minus_spin)
+
+        self.orientation_combo = QComboBox()
+        self.orientation_combo.addItems(["front", "left", "right", "up", "down"])
+        layout.addRow("Orientation:", self.orientation_combo)
+
+        self.ref_check = QCheckBox("Reference Dimension Only")
+        layout.addRow("", self.ref_check)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def get_values(self) -> dict:
+        return {
+            "fixture_type": self.type_combo.currentText(),
+            "part_number": self.part_input.text().strip() or "GENERIC-FIX",
+            "anchor_node_id": self.anchor_combo.currentData(),
+            "offset_mm": self.offset_spin.value(),
+            "tol_plus_mm": self.tol_plus_spin.value(),
+            "tol_minus_mm": self.tol_minus_spin.value(),
+            "orientation": self.orientation_combo.currentText(),
+            "is_reference": self.ref_check.isChecked(),
+        }
 class FixtureGraphicsItem(QGraphicsItemGroup):
     """Renders a point fixture (clip, grommet, tie, label) along a bundle with dimension/tolerance callouts."""
 
@@ -66,16 +140,154 @@ class FixtureGraphicsItem(QGraphicsItemGroup):
         self.bundle_data = bundle_data
 
         self.setFlag(QGraphicsItem.ItemIsSelectable)
-        self.setZValue(3)  # Render above bundle base line and coverings
+        self.setZValue(3)
 
-        self.symbol_item = QGraphicsRectItem(self)
-        self.marker_line = QGraphicsLineItem(self)
+        dim_pen = QPen(QColor(30, 39, 46), 1.1, Qt.SolidLine, Qt.FlatCap, Qt.MiterJoin)
+        arrow_brush = QBrush(QColor(30, 39, 46))
+
+        # Placeholder symbol at fixture origin (0, 0) — easy to swap for custom symbols later
+        self.symbol_item = QGraphicsEllipseItem(-6, -6, 12, 12, self)
+        self.symbol_item.setBrush(QBrush(QColor(255, 255, 255)))
+        self.symbol_item.setPen(QPen(QColor(30, 39, 46), 2))
+
+        # Engineering dimension line components (in local coordinates aligned with bundle angle)
+        self.fixture_witness = QGraphicsLineItem(self)
+        self.anchor_witness = QGraphicsLineItem(self)
+        self.dim_line = QGraphicsLineItem(self)
+        self.arrow_fixture = QGraphicsPolygonItem(self)
+        self.arrow_anchor = QGraphicsPolygonItem(self)
+
+        for line in (self.fixture_witness, self.anchor_witness, self.dim_line):
+            line.setPen(dim_pen)
+        for arrow in (self.arrow_fixture, self.arrow_anchor):
+            arrow.setPen(dim_pen)
+            arrow.setBrush(arrow_brush)
+
+        # Dimension + tolerance text
         self.callout_text = QGraphicsTextItem(self)
-        self.callout_text.setFont(QFont("Segoe UI", 7, QFont.Bold))
-        self.callout_text.setDefaultTextColor(QColor(44, 62, 80))
+        self.callout_text.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        self.callout_text.setDefaultTextColor(QColor(30, 39, 46))
 
-        self._build_visuals()
+        self._format_dimension_label()
+    def _format_dimension_label(self):
+        """Formats the nominal offset and tolerance string (e.g., '25 ±2', '25 +2/-1', or '(25)')."""
+        offset_mm = float(self.fixture_data.get("offset_mm", 0.0))
+        tol_p = float(self.fixture_data.get("tol_plus_mm", 2.0))
+        tol_m = float(self.fixture_data.get("tol_minus_mm", 2.0))
+        is_ref = bool(self.fixture_data.get("is_reference", False))
 
+        # Format integer values cleanly (25 instead of 25.0) while preserving decimals if needed
+        val_str = f"{offset_mm:g}"
+        if is_ref:
+            text = f"({val_str})"
+        elif abs(tol_p - tol_m) < 1e-6:
+            text = f"{val_str} ±{tol_p:g}" if tol_p > 0 else val_str
+        else:
+            text = f"{val_str} +{tol_p:g}/-{tol_m:g}"
+
+        self.callout_text.setPlainText(text)
+    @staticmethod
+    def _make_arrowhead(tip_x: float, tip_y: float, dir_x: float, length: float = 7.0, half_w: float = 2.0) -> QPolygonF:
+        """Creates a sharp CAD arrowhead polygon pointing along dir_x (-1 or +1) at (tip_x, tip_y)."""
+        return QPolygonF([
+            QPointF(tip_x, tip_y),
+            QPointF(tip_x - dir_x * length, tip_y - half_w),
+            QPointF(tip_x - dir_x * length, tip_y + half_w),
+        ])
+
+    def update_transform(self, p1: QPointF, p2: QPointF):
+        """Positions the fixture and draws CAD witness lines, arrows, and text between anchor and fixture."""
+        dx = p2.x() - p1.x()
+        dy = p2.y() - p1.y()
+        px_len = math.hypot(dx, dy)
+        if px_len < 1e-5:
+            return
+
+        total_mm = float(self.bundle_data.get("length_mm", 0.0))
+        offset_mm = float(self.fixture_data.get("offset_mm", 0.0))
+        anchor_id = self.fixture_data.get("anchor_node_id")
+        is_end_anchored = (anchor_id == self.bundle_data.get("end_node_id"))
+
+        ratio = max(0.0, min(1.0, offset_mm / total_mm)) if total_mm > 0 else 0.5
+        if is_end_anchored:
+            ratio = 1.0 - ratio
+
+        # Place group origin at the fixture point along the bundle
+        fx = p1.x() + dx * ratio
+        fy = p1.y() + dy * ratio
+        self.setPos(fx, fy)
+
+        # Rotate the whole group to align local +X with p1 -> p2
+        angle_deg = math.degrees(math.atan2(dy, dx))
+        self.setRotation(angle_deg)
+
+        # Local X coordinate of the anchor datum relative to the fixture (at X = 0)
+        # If anchored at p1 (start), anchor is to the left (-px_len * ratio).
+        # If anchored at p2 (end), anchor is to the right (+px_len * (1 - ratio)).
+        anchor_local_x = px_len * (1.0 - ratio) if is_end_anchored else -px_len * ratio
+        span_px = abs(anchor_local_x)
+        side_sign = -1.0 if anchor_local_x < 0 else 1.0  # Direction from fixture toward anchor
+
+        # Vertical offsets in local space (+Y is below the bundle when angle_deg == 0)
+        dim_y = 26.0
+        overshoot = 5.0
+        arrow_len = 7.0
+        tail_stub = 10.0
+
+        # 1. Witness (extension) lines from bundle edge down past the dimension line
+        self.fixture_witness.setLine(0.0, 6.0, 0.0, dim_y + overshoot)
+        self.anchor_witness.setLine(anchor_local_x, 4.0, anchor_local_x, dim_y + overshoot)
+
+        text_rect = self.callout_text.boundingRect()
+        text_w = text_rect.width()
+        text_h = text_rect.height()
+
+        # 2. Arrows & dimension line: external arrows + shoulder when span is tight (like your snip)
+        use_external_arrows = span_px < (text_w + arrow_len * 2.5)
+
+        if use_external_arrows:
+            # Arrows sit outside the witness lines, pointing inward toward each other
+            self.arrow_fixture.setPolygon(self._make_arrowhead(0.0, dim_y, dir_x=side_sign, length=arrow_len))
+            self.arrow_anchor.setPolygon(self._make_arrowhead(anchor_local_x, dim_y, dir_x=-side_sign, length=arrow_len))
+
+            # Extend shoulder outward on the fixture side so the label sits cleanly over it
+            shoulder_len = max(text_w + 8.0, arrow_len + 14.0)
+            outer_fixture_x = -side_sign * shoulder_len
+            outer_anchor_x = anchor_local_x + side_sign * (arrow_len + tail_stub)
+
+            self.dim_line.setLine(outer_fixture_x, dim_y, outer_anchor_x, dim_y)
+            text_center_x = outer_fixture_x + (side_sign * shoulder_len * 0.5)
+        else:
+            # Wide span: standard internal arrows pointing outward to the witness lines
+            self.arrow_fixture.setPolygon(self._make_arrowhead(0.0, dim_y, dir_x=-side_sign, length=arrow_len))
+            self.arrow_anchor.setPolygon(self._make_arrowhead(anchor_local_x, dim_y, dir_x=side_sign, length=arrow_len))
+
+            self.dim_line.setLine(0.0, dim_y, anchor_local_x, dim_y)
+            text_center_x = anchor_local_x * 0.5
+
+        # 3. Position text cleanly above the dimension line and keep it upright
+        self.callout_text.setTransformOriginPoint(text_rect.center())
+        norm_angle = angle_deg % 360
+        if 90 < norm_angle < 270:
+            # Flip text 180° when bundle runs right-to-left so numbers never render upside down
+            self.callout_text.setRotation(180.0)
+            self.callout_text.setPos(text_center_x - text_w / 2.0, dim_y + 1.0)
+        else:
+            self.callout_text.setRotation(0.0)
+            self.callout_text.setPos(text_center_x - text_w / 2.0, dim_y - text_h + 2.0)
+
+    def contextMenuEvent(self, event):
+        menu = QMenu()
+        f_id = self.fixture_data.get("fixture_id", "")
+        ftype = self.fixture_data.get("fixture_type", "FIXTURE")
+        remove_act = menu.addAction(f"Remove {ftype} ({f_id})")
+
+        if menu.exec_(event.screenPos()) == remove_act:
+            parent_bundle = self.parentItem()
+            if parent_bundle and hasattr(parent_bundle, "_remove_fixture"):
+                parent_bundle._remove_fixture(f_id)
+        event.accept()
+        
     def _build_visuals(self):
         ftype = self.fixture_data.get("fixture_type", "CLIP").upper()
         part_num = self.fixture_data.get("part_number", "")
@@ -111,52 +323,7 @@ class FixtureGraphicsItem(QGraphicsItemGroup):
         label_lines = [f"[{ftype}] {part_num}", f"{dim_str} ({orientation})"]
         self.callout_text.setPlainText("\n".join(label_lines))
 
-    def update_transform(self, p1: QPointF, p2: QPointF):
-        """Positions and rotates the fixture along segment p1->p2 using anchor_node_id and offset_mm."""
-        dx = p2.x() - p1.x()
-        dy = p2.y() - p1.y()
-        px_len = math.hypot(dx, dy)
-        if px_len < 1e-5:
-            return
-
-        total_mm = self.bundle_data.get("length_mm", 0.0)
-        offset_mm = self.fixture_data.get("offset_mm", 0.0)
-        anchor_id = self.fixture_data.get("anchor_node_id")
-
-        if total_mm > 0:
-            ratio = max(0.0, min(1.0, offset_mm / total_mm))
-        else:
-            ratio = 0.5
-
-        # Invert ratio if anchored to end_node_id instead of start_node_id
-        if anchor_id == self.bundle_data.get("end_node_id"):
-            ratio = 1.0 - ratio
-
-        fx = p1.x() + dx * ratio
-        fy = p1.y() + dy * ratio
-        self.setPos(fx, fy)
-
-        angle_deg = math.degrees(math.atan2(dy, dx))
-        self.symbol_item.setRotation(angle_deg)
-        self.marker_line.setRotation(angle_deg)
-
-        # Keep callout text upright (-90 to +90 deg) below the bundle
-        text_angle = angle_deg
-        if text_angle > 90:
-            text_angle -= 180
-        elif text_angle < -90:
-            text_angle += 180
-
-        nx = -dy / px_len
-        ny = dx / px_len
-        text_rect = self.callout_text.boundingRect()
-        self.callout_text.setTransformOriginPoint(text_rect.center())
-        self.callout_text.setRotation(text_angle)
-        # Place below bundle (opposite side of bundle length label, which sits at -14 px)
-        self.callout_text.setPos(
-            -nx * 24.0 - text_rect.width() / 2.0,
-            -ny * 24.0 - text_rect.height() / 2.0
-        )
+    
         
 class ConnectorTableGraphicsItem(QGraphicsRectItem):
     """Visual table attached to a connector or splice junction node displaying pin/wire mappings and sides."""
@@ -339,6 +506,8 @@ class NodeGraphicsItem(QGraphicsRectItem):
         # Define local rect centered at (0,0)
         super().__init__(-width/2, -height/2, width, height)
         self.node_id = node_id
+        self.width = width
+        self.height = height
         self.canvas_ref = canvas_ref
         
         self.setFlag(QGraphicsItem.ItemIsMovable)
@@ -356,17 +525,21 @@ class NodeGraphicsItem(QGraphicsRectItem):
         self.label.setFont(QFont("Segoe UI", 8, QFont.Bold))
         self.label.setPos(-width/2 + 5, -height/2 + 5)
         self._current_angle = 0.0
+
+    def get_bundle_anchor_pos(self) -> QPointF:
+        """Returns the scene position on the wire-entry side edge of the connector."""
+        return self.mapToScene(QPointF(self.width / 2.0, 0.0))
+
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.scene():
             self.canvas_ref.on_node_moved()
         return super().itemChange(change, value)
+
     def set_branch_rotation(self, angle: float):
         """Sets the full rotation for the connector body, while capping the label rotation to +/- 90 degrees."""
         self._current_angle = angle
-        # 1. Rotate the connector body fully
         super().setRotation(angle)
         
-        # 2. Counter-rotate/cap the label so text remains readable (between -90 and +90 degrees)
         normalized_angle = angle % 360
         if normalized_angle < 0:
             normalized_angle += 360
@@ -377,8 +550,7 @@ class NodeGraphicsItem(QGraphicsRectItem):
         elif 270 < normalized_angle < 360:
             label_correction = 0.0
             
-        # Apply counter-rotation to keep text upright
-        self.label.setRotation( label_correction)
+        self.label.setRotation(label_correction)
 
 class JunctionGraphicsItem(QGraphicsEllipseItem):
     """Custom interactive circle representing a Z-junction / splice node with merge-on-drag capabilities."""
@@ -593,17 +765,32 @@ class BundleGraphicsItem(QGraphicsLineItem):
         return QPen(QColor(52, 73, 94), 10, Qt.SolidLine, Qt.FlatCap, Qt.RoundJoin)
     
     def contextMenuEvent(self, event):
-        """Displays the right-click context menu for bundle options."""
+        """Displays the right-click context menu for bundle and fixture options."""
         menu = QMenu()
-        
+
         break_action = menu.addAction("Break Bundle")
         edit_len_action = menu.addAction("Edit Length...")
         props_action = menu.addAction("Properties...")
         highlight_action = menu.addAction("Highlight Connections")
-        
-        # Execute menu at cursor screen position
+
+        menu.addSeparator()
+        add_fixture_action = menu.addAction("Add Fixture Here...")
+
+        # Build dynamic submenu for removing existing fixtures on this bundle
+        remove_fixture_actions = {}
+        fixtures = self.bundle_data.get("fixtures", [])
+        if fixtures:
+            remove_menu = menu.addMenu("Remove Fixture")
+            for fx in fixtures:
+                f_id = fx.get("fixture_id", "")
+                ftype = fx.get("fixture_type", "CLIP")
+                part = fx.get("part_number", "")
+                off = fx.get("offset_mm", 0.0)
+                act = remove_menu.addAction(f"{ftype}: {part} @ {off:.1f} mm ({f_id})")
+                remove_fixture_actions[act] = f_id
+
         action = menu.exec_(event.screenPos())
-        
+
         if action == break_action:
             self._break_bundle(event.scenePos())
         elif action == edit_len_action:
@@ -612,6 +799,93 @@ class BundleGraphicsItem(QGraphicsLineItem):
             self._show_properties()
         elif action == highlight_action:
             self._highlight_connections()
+        elif action == add_fixture_action:
+            self._add_fixture(event.scenePos())
+        elif action in remove_fixture_actions:
+            self._remove_fixture(remove_fixture_actions[action])
+
+    def _add_fixture(self, scene_pos: QPointF):
+        """Opens FixtureDialog pre-filled with the clicked offset along the bundle and commits to the model."""
+        if not self.canvas_ref or not getattr(self.canvas_ref, "current_project", None):
+            return
+
+        model = self.canvas_ref.current_project
+        line = self.line()
+        p1, p2 = line.p1(), line.p2()
+        dx, dy = p2.x() - p1.x(), p2.y() - p1.y()
+        len_sq = dx * dx + dy * dy
+
+        # Project click point onto bundle segment to compute default mm offset
+        t = 0.5
+        if len_sq > 1e-5:
+            t = ((scene_pos.x() - p1.x()) * dx + (scene_pos.y() - p1.y()) * dy) / len_sq
+            t = max(0.0, min(1.0, t))
+
+        total_mm = float(self.bundle_data.get("length_mm", 0.0))
+        start_id = self.bundle_data.get("start_node_id", "")
+        end_id = self.bundle_data.get("end_node_id", "")
+
+        # Default anchor to whichever endpoint is closer to the click
+        if t <= 0.5:
+            default_anchor = start_id
+            default_offset = total_mm * t
+        else:
+            default_anchor = end_id
+            default_offset = total_mm * (1.0 - t)
+
+        node_ref_map = {
+            n["node_id"]: n.get("ref_designator", n["node_id"])
+            for n in model.data.get("nodes", [])
+        }
+
+        dlg = FixtureDialog(
+            self.bundle_data, node_ref_map, default_anchor, default_offset, parent=self.canvas_ref
+        )
+        if dlg.exec_() != QDialog.Accepted:
+            return
+
+        vals = dlg.get_values()
+        old_data = deepcopy(model.data)
+        fixture_id = f"FIX-{uuid.uuid4().hex[:4].upper()}"
+
+        try:
+            model.add_bundle_fixture(
+                bundle_id=self.bundle_id,
+                fixture_id=fixture_id,
+                part_number=vals["part_number"],
+                anchor_node_id=vals["anchor_node_id"],
+                offset_mm=vals["offset_mm"],
+                tol_plus_mm=vals["tol_plus_mm"],
+                tol_minus_mm=vals["tol_minus_mm"],
+                fixture_type=vals["fixture_type"],
+                orientation=vals["orientation"],
+                is_reference=vals["is_reference"],
+            )
+        except ValueError as err:
+            QMessageBox.warning(self.canvas_ref, "Invalid Fixture", str(err))
+            return
+
+        self._push_undo_and_refresh(model, old_data, f"Add Fixture {fixture_id} to {self.bundle_id}")
+
+    def _remove_fixture(self, fixture_id: str):
+        """Removes the specified fixture from the bundle model and pushes an undo command."""
+        if not self.canvas_ref or not getattr(self.canvas_ref, "current_project", None):
+            return
+
+        model = self.canvas_ref.current_project
+        old_data = deepcopy(model.data)
+
+        if model.remove_bundle_fixture(self.bundle_id, fixture_id):
+            self._push_undo_and_refresh(model, old_data, f"Remove Fixture {fixture_id} from {self.bundle_id}")
+
+    def _push_undo_and_refresh(self, model: HarnessProjectModel, old_data: dict, description: str):
+        """Records model state change on the main window's undo stack and reloads the canvas."""
+        new_data = deepcopy(model.data)
+        main_win = getattr(self.canvas_ref, "main_window", None)
+        if main_win and hasattr(main_win, "undo_stack"):
+            cmd = MergeCommand(model, old_data, new_data, self.canvas_ref.re_load_topology, description=description)
+            main_win.undo_stack.push(cmd)
+        self.canvas_ref.re_load_topology()
 
     def _break_bundle(self, scene_pos: QPointF):
         self.canvas_ref.bundleBreakRequested.emit(self.bundle_id, scene_pos.x(), scene_pos.y())
@@ -646,7 +920,7 @@ class BundleGraphicsItem(QGraphicsLineItem):
                 
         self.canvas_ref.load_topology(model)
 
-        self.canvas_ref.main_window.wires_tab.refresh_wires()
+        # self.canvas_ref.main_window.wires_tab.refresh_wires()
 
 
     def update_covering_style(self):
@@ -831,12 +1105,14 @@ class HarnessCADCanvas(QGraphicsView):
     nodesMoved = pyqtSignal(dict)
     nodeDeletionRequested = pyqtSignal(str)
     tableMoved = pyqtSignal(str, dict)
-    
+    gridToggled = pyqtSignal(bool)
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = QGraphicsScene(self)
         self.setScene(self.scene)
-        
+        self._pan_moved = False
+        self._panning = False
+        self.show_grid = True
         self.setRenderHints(
             QPainter.Antialiasing | 
             QPainter.TextAntialiasing | 
@@ -860,6 +1136,14 @@ class HarnessCADCanvas(QGraphicsView):
         self.wire_items = {}
         self.table_items = {}  # Added to track table items
         self.active_dragging_nodes = {}
+    def _get_item_anchor_pos(self, node_id: str) -> Optional[QPointF]:
+        """Returns the side port position for connectors, or center position for junctions."""
+        item = self.node_items.get(node_id)
+        if not item:
+            return None
+        if hasattr(item, "get_bundle_anchor_pos"):
+            return item.get_bundle_anchor_pos()
+        return item.sceneBoundingRect().center()
     def re_load_topology(self):
         self.load_topology(self.current_project)
         self.update()
@@ -983,17 +1267,15 @@ class HarnessCADCanvas(QGraphicsView):
     def update_geometries(self):
         if not self.current_project:
             return
-
-        # Update bundles
+        self._update_connector_rotations()
+        # Update bundles using connector side ports (and center for junctions)
         for bundle in self.current_project.data.get("bundles", []):
             b_id = bundle["bundle_id"]
             b_item = self.bundle_items.get(b_id)
             if b_item:
-                s_item = self.node_items.get(bundle["start_node_id"])
-                e_item = self.node_items.get(bundle["end_node_id"])
-                if s_item and e_item:
-                    p1 = s_item.sceneBoundingRect().center()
-                    p2 = e_item.sceneBoundingRect().center()
+                p1 = self._get_item_anchor_pos(bundle["start_node_id"])
+                p2 = self._get_item_anchor_pos(bundle["end_node_id"])
+                if p1 is not None and p2 is not None:
                     b_item.update_endpoints(p1, p2)
 
         # Update connector tables to follow their parent nodes if not actively being dragged
@@ -1006,7 +1288,7 @@ class HarnessCADCanvas(QGraphicsView):
                 offset = node.get("table_config", {}).get("offset_2d", {"x": 50, "y": -40})
                 table_item.setPos(node_center.x() + offset["x"], node_center.y() + offset["y"])
 
-        # Update wires
+        # Update wires (also fixes multi-segment wire rendering across all routed_bundle_ids)
         for wire in self.current_project.data.get("wires", []):
             w_id = wire["wire_id"]
             w_item = self.wire_items.get(w_id)
@@ -1036,28 +1318,40 @@ class HarnessCADCanvas(QGraphicsView):
                 self.centerOn(node_item)
 
     def mousePressEvent(self, event):
+        # 1. Middle-button pan works anywhere (even on top of items)
         if event.button() == Qt.MiddleButton:
             self._panning = True
+            self._pan_moved = False
             self._pan_start_pos = event.pos()
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
-        super().mousePressEvent(event)
+
         item = self.itemAt(event.pos())
-        
+
+        # 2. Left-click on empty canvas space -> pan (unless Shift is held for rubber-band box select)
+        if event.button() == Qt.LeftButton and item is None:
+            if not (event.modifiers() & Qt.ShiftModifier):
+                self._panning = True
+                self._pan_moved = False
+                self._pan_start_pos = event.pos()
+                self.setCursor(Qt.ClosedHandCursor)
+                event.accept()
+                return
+
+        super().mousePressEvent(event)
+
         node_item = None
         if hasattr(item, 'node_id'):
             node_item = item
         elif item and hasattr(item.parentItem(), 'node_id'):
             node_item = item.parentItem()
-        
+
         if node_item:
             if not (event.modifiers() & Qt.ControlModifier):
                 for sel in self.scene.selectedItems():
-                    if sel != node_item:
-                    # Check if sel has node_id attribute before calling setSelected
-                        if hasattr(sel, 'node_id'):
-                            sel.setSelected(False)
+                    if sel != node_item and hasattr(sel, 'node_id'):
+                        sel.setSelected(False)
                 node_item.setSelected(True)
 
             self.active_dragging_nodes = {}
@@ -1071,28 +1365,38 @@ class HarnessCADCanvas(QGraphicsView):
                     if hasattr(sel, 'node_id'):
                         sel.setSelected(False)
             self.active_dragging_nodes = {}
+
     def mouseMoveEvent(self, event):
-        """Handles dragging motion while the middle mouse button is held down."""
+        """Handles canvas panning while middle button or empty-space left button is held down."""
         if self._panning:
             delta = event.pos() - self._pan_start_pos
+            if delta.manhattanLength() > 2:
+                self._pan_moved = True
             self._pan_start_pos = event.pos()
-            
-            # Adjust scrollbar values to pan the view
+
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
-            
+
             event.accept()
             return
         super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event):
-        """Restores cursor and ends panning state when middle mouse button is released."""
-        if event.button() == Qt.MiddleButton and self._panning:
+        """Ends panning state, clears selection on stationary empty click, and commits node drags."""
+        if self._panning and event.button() in (Qt.MiddleButton, Qt.LeftButton):
+            was_moved = getattr(self, "_pan_moved", False)
             self._panning = False
             self.unsetCursor()
+
+            # If user clicked empty space without dragging (and without Ctrl), deselect items
+            if event.button() == Qt.LeftButton and not was_moved and not (event.modifiers() & Qt.ControlModifier):
+                self.scene.clearSelection()
+
             event.accept()
             return
+
         super().mouseReleaseEvent(event)
-        
+
         if hasattr(self, 'active_dragging_nodes') and self.active_dragging_nodes:
             moved_data = {}
             for node_id, old_pos in self.active_dragging_nodes.items():
@@ -1100,14 +1404,47 @@ class HarnessCADCanvas(QGraphicsView):
                 if item:
                     center = item.sceneBoundingRect().center()
                     new_pos = {"x": center.x(), "y": center.y()}
-                    
+
                     if old_pos["x"] != new_pos["x"] or old_pos["y"] != new_pos["y"]:
                         moved_data[node_id] = new_pos
-            
+
             if moved_data:
                 self.nodesMoved.emit(moved_data)
-            
+
             self.active_dragging_nodes = {}
+            
+    def _update_connector_rotations(self):
+        """Keeps each connector's wire-entry side oriented toward its attached bundle during drags."""
+        if not self.current_project:
+            return
+        bundles = self.current_project.data.get("bundles", [])
+        for node in self.current_project.data.get("nodes", []):
+            if node.get("is_junction", False):
+                continue
+            n_id = node["node_id"]
+            node_item = self.node_items.get(n_id)
+            if not node_item or not hasattr(node_item, "set_branch_rotation"):
+                continue
+
+            connected = [
+                b for b in bundles
+                if b.get("start_node_id") == n_id or b.get("end_node_id") == n_id
+            ]
+            if not connected:
+                continue
+
+            b = connected[0]
+            s_id = b.get("start_node_id")
+            e_id = b.get("end_node_id")
+            s_item = self.node_items.get(s_id)
+            e_item = self.node_items.get(e_id)
+            if s_item and e_item:
+                sp = s_item.sceneBoundingRect().center()
+                ep = e_item.sceneBoundingRect().center()
+                angle = math.degrees(math.atan2(ep.y() - sp.y(), ep.x() - sp.x()))
+                if e_id == n_id:
+                    angle += 180.0
+                node_item.set_branch_rotation(angle)
     def draw_highlighted_wires(self, painter: QPainter):
         """Renders highlighted wires directly along their stored routed_bundle_ids."""
         if not self.current_project or not hasattr(self.current_project, "data"):
@@ -1158,8 +1495,8 @@ class HarnessCADCanvas(QGraphicsView):
                 if u not in nodes or v not in nodes:
                     continue
                     
-                pt1 = self._get_node_position(nodes[u])
-                pt2 = self._get_node_position(nodes[v])
+                pt1 = self._get_item_anchor_pos(u) or self._get_node_position(nodes[u])
+                pt2 = self._get_item_anchor_pos(v) or self._get_node_position(nodes[v])
                 
                 offset_vector = self._calculate_parallel_offset(pt1, pt2, wire_idx)
                 
@@ -1228,3 +1565,61 @@ class HarnessCADCanvas(QGraphicsView):
             self.scale(zoom_in_factor, zoom_in_factor)
         else:
             self.scale(zoom_out_factor, zoom_out_factor)
+            
+    def drawBackground(self, painter: QPainter, rect):
+        """Draws a subtle CAD engineering grid with minor (20px) and major (100px) lines."""
+        super().drawBackground(painter, rect)
+        if not self.show_grid:
+            return
+        minor_step = 20
+        major_step = 100
+
+        left = int(math.floor(rect.left() / minor_step)) * minor_step
+        top = int(math.floor(rect.top() / minor_step)) * minor_step
+        right = int(math.ceil(rect.right()))
+        bottom = int(math.ceil(rect.bottom()))
+
+        minor_lines = []
+        major_lines = []
+
+        for x in range(left, right + minor_step, minor_step):
+            line = (x, rect.top(), x, rect.bottom())
+            if x % major_step == 0:
+                major_lines.append(line)
+            else:
+                minor_lines.append(line)
+
+        for y in range(top, bottom + minor_step, minor_step):
+            line = (rect.left(), y, rect.right(), y)
+            if y % major_step == 0:
+                major_lines.append(line)
+            else:
+                minor_lines.append(line)
+
+        painter.save()
+        # Use cosmetic pens (width 0) so grid lines remain crisp 1px regardless of zoom level
+        minor_pen = QPen(QColor(225, 229, 234), 0)
+        major_pen = QPen(QColor(206, 212, 218), 0)
+
+        painter.setPen(minor_pen)
+        for x1, y1, x2, y2 in minor_lines:
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+        painter.setPen(major_pen)
+        for x1, y1, x2, y2 in major_lines:
+            painter.drawLine(QPointF(x1, y1), QPointF(x2, y2))
+
+        painter.restore()
+    
+    def set_grid_visible(self, visible: bool):
+        """Shows or hides the background CAD grid and refreshes the viewport."""
+        visible = bool(visible)
+        if self.show_grid != visible:
+            self.show_grid = visible
+            self.viewport().update()
+            self.gridToggled.emit(self.show_grid)
+
+    def toggle_grid(self) -> bool:
+        """Toggles background CAD grid visibility and returns the new state."""
+        self.set_grid_visible(not self.show_grid)
+        return self.show_grid

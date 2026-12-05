@@ -316,8 +316,12 @@ class HarnessEditorWindow(QMainWindow):
         analysis_menu = menubar.addMenu("&Analysis")
         diamter_action = analysis_menu.addAction("Bundle Diameter Manager...")
         diamter_action.triggered.connect(self.open_branch_analysis)
-
-
+        #canvas options
+        canvas_menu = menubar.addMenu("&Canvas")
+        toggle_canvas_grid_action = canvas_menu.addAction("Show/Hide grid")
+        toggle_canvas_grid_action.triggered.connect(self.toggle_canvas_grid)
+    def toggle_canvas_grid(self):
+        self.cad_canvas.toggle_grid()
     def _init_toolbar(self):
         """Optional: Adds quick-access buttons to a main window toolbar."""
         toolbar = self.addToolBar("Main Toolbar")
