@@ -531,8 +531,16 @@ class NodeGraphicsItem(QGraphicsRectItem):
         return self.mapToScene(QPointF(self.width / 2.0, 0.0))
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionChange and self.scene():
+        if change == QGraphicsItem.ItemPositionChange and self.scene() and self.canvas_ref:
+            # Hold Alt to temporarily bypass angle snapping during a drag
+            from PyQt5.QtWidgets import QApplication
+            if not (QApplication.keyboardModifiers() & Qt.AltModifier):
+                value = self.canvas_ref.snap_connector_position(self.node_id, value)
+            return value
+
+        if change == QGraphicsItem.ItemPositionHasChanged and self.scene() and self.canvas_ref:
             self.canvas_ref.on_node_moved()
+
         return super().itemChange(change, value)
 
     def set_branch_rotation(self, angle: float):
@@ -1106,6 +1114,7 @@ class HarnessCADCanvas(QGraphicsView):
     nodeDeletionRequested = pyqtSignal(str)
     tableMoved = pyqtSignal(str, dict)
     gridToggled = pyqtSignal(bool)
+    angleSnapToggled = pyqtSignal(bool)
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = QGraphicsScene(self)
@@ -1124,6 +1133,9 @@ class HarnessCADCanvas(QGraphicsView):
         self.setBackgroundBrush(QBrush(QColor(240, 242, 245)))
         # Enable anti-aliasing and smooth rendering
         self.setRenderHint(QPainter.Antialiasing)
+        self.snap_angles = True
+        self.angle_snap_step = 15.0        # Snap increments: 0, 15, 30, 45, 60, 75, 90...
+        self.angle_snap_tolerance = 3.5
         self.setRenderHint(QPainter.SmoothPixmapTransform)
         self.main_window = parent
         # Panning state variables
@@ -1623,3 +1635,58 @@ class HarnessCADCanvas(QGraphicsView):
         """Toggles background CAD grid visibility and returns the new state."""
         self.set_grid_visible(not self.show_grid)
         return self.show_grid
+    def set_angle_snap_enabled(self, enabled: bool):
+        """Enables or disables 15-degree magnetic branch angle snapping."""
+        enabled = bool(enabled)
+        if self.snap_angles != enabled:
+            self.snap_angles = enabled
+            self.angleSnapToggled.emit(self.snap_angles)
+
+    def toggle_angle_snap(self) -> bool:
+        """Toggles 15-degree branch angle snapping and returns the new state."""
+        self.set_angle_snap_enabled(not self.snap_angles)
+        return self.snap_angles
+    def snap_connector_position(self, node_id: str, proposed_pos: QPointF) -> QPointF:
+        """Snaps proposed_pos so the attached branch aligns to 15° increments when within tolerance."""
+        if not self.snap_angles or not self.current_project:
+            return proposed_pos
+
+        bundles = self.current_project.data.get("bundles", [])
+        connected = [
+            b for b in bundles
+            if b.get("start_node_id") == node_id or b.get("end_node_id") == node_id
+        ]
+        if not connected:
+            return proposed_pos
+
+        # Use the primary connected bundle's opposite node as the pivot anchor
+        b = connected[0]
+        other_id = b["end_node_id"] if b["start_node_id"] == node_id else b["start_node_id"]
+        other_item = self.node_items.get(other_id)
+        if not other_item:
+            return proposed_pos
+
+        # Do not snap if both endpoints are being dragged together in a multi-select
+        if other_id in getattr(self, "active_dragging_nodes", {}):
+            return proposed_pos
+
+        pivot = other_item.sceneBoundingRect().center()
+        dx = proposed_pos.x() - pivot.x()
+        dy = proposed_pos.y() - pivot.y()
+        dist = math.hypot(dx, dy)
+        if dist < 1e-3:
+            return proposed_pos
+
+        raw_deg = math.degrees(math.atan2(dy, dx))
+        step = self.angle_snap_step
+        snapped_deg = round(raw_deg / step) * step
+
+        # Only snap if within the magnetic tolerance window (so free angles are still possible)
+        if abs(raw_deg - snapped_deg) <= self.angle_snap_tolerance:
+            snapped_rad = math.radians(snapped_deg)
+            return QPointF(
+                pivot.x() + dist * math.cos(snapped_rad),
+                pivot.y() + dist * math.sin(snapped_rad)
+            )
+
+        return proposed_pos

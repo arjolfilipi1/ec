@@ -320,8 +320,12 @@ class HarnessEditorWindow(QMainWindow):
         canvas_menu = menubar.addMenu("&Canvas")
         toggle_canvas_grid_action = canvas_menu.addAction("Show/Hide grid")
         toggle_canvas_grid_action.triggered.connect(self.toggle_canvas_grid)
+        toggle_angle_snap_action = canvas_menu.addAction("Angle snap")
+        toggle_angle_snap_action.triggered.connect(self.toggle_angle_snap)
     def toggle_canvas_grid(self):
         self.cad_canvas.toggle_grid()
+    def toggle_angle_snap(self):
+        self.cad_canvas.toggle_angle_snap()
     def _init_toolbar(self):
         """Optional: Adds quick-access buttons to a main window toolbar."""
         toolbar = self.addToolBar("Main Toolbar")
