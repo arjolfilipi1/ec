@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsTextItem, QGraphicsItem,
                                 QGraphicsLineItem,QGraphicsEllipseItem,QGraphicsItemGroup,QStyle,QLineEdit,
                                  QMenu, QInputDialog, QMessageBox,QDialog,QFormLayout, QComboBox, QDoubleSpinBox, 
-                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem)
+                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem,QApplication)
 from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint
 from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF,QPainterPath
 from core.harness_model import HarnessProjectModel
@@ -513,10 +513,13 @@ class NodeGraphicsItem(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.ItemIsMovable)
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
-        
+        self.setAcceptHoverEvents(True)
         # Position item in scene coordinates
         self.setPos(x, y)
-        
+        self.default_pen = QPen(QColor(52, 73, 94), 2)
+        self.hover_pen = QPen(QColor(41, 128, 185), 3)
+        self.default_brush = QBrush(QColor(255, 255, 255))
+        self.hover_brush = QBrush(QColor(235, 245, 251))
         self.setBrush(QBrush(QColor(255, 255, 255)))
         self.setPen(QPen(QColor(52, 73, 94), 2))
         
@@ -525,18 +528,23 @@ class NodeGraphicsItem(QGraphicsRectItem):
         self.label.setFont(QFont("Segoe UI", 8, QFont.Bold))
         self.label.setPos(-width/2 + 5, -height/2 + 5)
         self._current_angle = 0.0
-
+    def hoverEnterEvent(self, event):
+        self.setPen(self.hover_pen)
+        self.setBrush(self.hover_brush)
+        super().hoverEnterEvent(event)
+    def hoverLeaveEvent(self, event):
+        self.setPen(self.default_pen)
+        self.setBrush(self.default_brush)
+        super().hoverLeaveEvent(event)
     def get_bundle_anchor_pos(self) -> QPointF:
         """Returns the scene position on the wire-entry side edge of the connector."""
         return self.mapToScene(QPointF(self.width / 2.0, 0.0))
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.scene() and self.canvas_ref:
-            # Hold Alt to temporarily bypass angle snapping during a drag
-            from PyQt5.QtWidgets import QApplication
             if not (QApplication.keyboardModifiers() & Qt.AltModifier):
                 value = self.canvas_ref.snap_connector_position(self.node_id, value)
-            return value
+            return super().itemChange(change, value)
 
         if change == QGraphicsItem.ItemPositionHasChanged and self.scene() and self.canvas_ref:
             self.canvas_ref.on_node_moved()
@@ -571,14 +579,17 @@ class JunctionGraphicsItem(QGraphicsEllipseItem):
         self.setFlag(QGraphicsItem.ItemIsMovable)
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
-        
+        self.setAcceptHoverEvents(True)
         self.setPos(x, y)
+        self.hover_pen = QPen(QColor(230, 126, 34), 3)
         
+        self.default_brush = QBrush(QColor(253, 227, 167))
+        self.hover_brush = QBrush(QColor(254, 240, 205))
         # Default styling: Soft amber fill with burnt orange border
         self.default_pen = QPen(QColor(211, 84, 0), 2)
         # Highlight styling: Green outline indicating a valid merge target
         self.highlight_pen = QPen(QColor(46, 204, 113), 3, Qt.SolidLine)
-        
+        self.setBrush(self.default_brush)
         self.setBrush(QBrush(QColor(253, 227, 167)))
         self.setPen(self.default_pen)
         
@@ -591,7 +602,17 @@ class JunctionGraphicsItem(QGraphicsEllipseItem):
         self.target_node_id = None
         self.target_bundle_id = None
         self.proj_point = None
+    def hoverEnterEvent(self, event):
+        if not (self.target_node_id or self.target_bundle_id):
+            self.setPen(self.hover_pen)
+            self.setBrush(self.hover_brush)
+        super().hoverEnterEvent(event)
 
+    def hoverLeaveEvent(self, event):
+        if not (self.target_node_id or self.target_bundle_id):
+            self.setPen(self.default_pen)
+            self.setBrush(self.default_brush)
+        super().hoverLeaveEvent(event)
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.scene():
             if self.canvas_ref:
@@ -1360,18 +1381,8 @@ class HarnessCADCanvas(QGraphicsView):
                 self.centerOn(node_item)
 
     def mousePressEvent(self, event):
-        # 1. Middle-button pan works anywhere (even on top of items)
-        if event.button() == Qt.MiddleButton:
-            self._panning = True
-            self._pan_moved = False
-            self._pan_start_pos = event.pos()
-            self.setCursor(Qt.ClosedHandCursor)
-            event.accept()
-            return
-
-        item = self.itemAt(event.pos())
+        # 1. Polyline branch drawing mode takes priority
         if self.polyline_draw_mode:
-            # Ignore canvas clicks while waiting for user to enter/cancel the paused segment length
             if self._poly_length_editor is not None:
                 self._poly_length_editor.setFocus()
                 event.accept()
@@ -1383,18 +1394,15 @@ class HarnessCADCanvas(QGraphicsView):
                 target = self._resolve_polyline_target(scene_pos, anchor)
 
                 if not self._poly_points:
-                    # First click sets the chain's starting anchor point
                     self._poly_points.append(target)
                     self._update_polyline_visuals(target)
                 else:
-                    # Subsequent clicks pause and ask for segment length_mm
                     self._open_segment_length_pause(target)
 
                 event.accept()
                 return
 
             elif event.button() == Qt.RightButton:
-                # Right-click finishes the active polyline chain (or exits mode if no points started)
                 if self._poly_segments:
                     self._finish_polyline_chain()
                 elif self._poly_points:
@@ -1403,8 +1411,19 @@ class HarnessCADCanvas(QGraphicsView):
                     self.set_polyline_draw_mode(False)
                 event.accept()
                 return
-            
-        # 2. Left-click on empty canvas space -> pan (unless Shift is held for rubber-band box select)
+
+        # 2. Middle-button pan works anywhere (even on top of items)
+        if event.button() == Qt.MiddleButton:
+            self._panning = True
+            self._pan_moved = False
+            self._pan_start_pos = event.pos()
+            self.setCursor(Qt.ClosedHandCursor)
+            event.accept()
+            return
+
+        item = self.itemAt(event.pos())
+
+        # 3. Left-click on empty canvas space -> pan (unless Shift is held for rubber-band box select)
         if event.button() == Qt.LeftButton and item is None:
             if not (event.modifiers() & Qt.ShiftModifier):
                 self._panning = True
@@ -1414,44 +1433,56 @@ class HarnessCADCanvas(QGraphicsView):
                 event.accept()
                 return
 
-        super().mousePressEvent(event)
-
-        node_item = None
-        if hasattr(item, 'node_id'):
-            node_item = item
-        elif item and hasattr(item.parentItem(), 'node_id'):
-            node_item = item.parentItem()
+        # 4. Identify clicked node/junction BEFORE super().mousePressEvent starts dragging
+        node_item = self._find_node_item_from_hit(item)
 
         if node_item:
-            if not (event.modifiers() & Qt.ControlModifier):
+            if not (event.modifiers() & Qt.ControlModifier) and not node_item.isSelected():
                 for sel in self.scene.selectedItems():
-                    if sel != node_item and hasattr(sel, 'node_id'):
+                    if sel != node_item and hasattr(sel, "node_id"):
                         sel.setSelected(False)
                 node_item.setSelected(True)
 
+            # Record starting positions BEFORE Qt moves anything (prevents snap_connector_position lockup)
             self.active_dragging_nodes = {}
             for sel in self.scene.selectedItems():
-                if hasattr(sel, 'node_id'):
+                if hasattr(sel, "node_id"):
                     center = sel.sceneBoundingRect().center()
                     self.active_dragging_nodes[sel.node_id] = {"x": center.x(), "y": center.y()}
+            if node_item.node_id not in self.active_dragging_nodes:
+                center = node_item.sceneBoundingRect().center()
+                self.active_dragging_nodes[node_item.node_id] = {"x": center.x(), "y": center.y()}
         else:
             if not (event.modifiers() & Qt.ControlModifier):
                 for sel in self.scene.selectedItems():
-                    if hasattr(sel, 'node_id'):
+                    if hasattr(sel, "node_id"):
                         sel.setSelected(False)
             self.active_dragging_nodes = {}
 
+        super().mousePressEvent(event)
+
     def mouseMoveEvent(self, event):
-        """Handles canvas panning while middle button or empty-space left button is held down."""
+        # 1. Polyline rubber-band preview & hover highlight
         if self.polyline_draw_mode:
-            # Keep rubber-band frozen while length editor is open
             if self._poly_length_editor is None:
                 scene_pos = self.mapToScene(event.pos())
                 anchor = self._poly_points[-1]["pos"] if self._poly_points else None
                 target = self._resolve_polyline_target(scene_pos, anchor)
                 self._update_polyline_visuals(target)
+
+                hovered_id = target["target_id"] if target.get("target_type") == "node" else None
+                for n_id, n_item in self.node_items.items():
+                    if hasattr(n_item, "hover_pen") and hasattr(n_item, "default_pen"):
+                        if n_id == hovered_id:
+                            n_item.setPen(n_item.hover_pen)
+                            n_item.setBrush(n_item.hover_brush)
+                        else:
+                            n_item.setPen(n_item.default_pen)
+                            n_item.setBrush(n_item.default_brush)
             event.accept()
             return
+
+        # 2. Canvas panning
         if self._panning:
             delta = event.pos() - self._pan_start_pos
             if delta.manhattanLength() > 2:
@@ -1463,16 +1494,16 @@ class HarnessCADCanvas(QGraphicsView):
 
             event.accept()
             return
+
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        """Ends panning state, clears selection on stationary empty click, and commits node drags."""
+        # 1. End canvas panning
         if self._panning and event.button() in (Qt.MiddleButton, Qt.LeftButton):
             was_moved = getattr(self, "_pan_moved", False)
             self._panning = False
             self.unsetCursor()
 
-            # If user clicked empty space without dragging (and without Ctrl), deselect items
             if event.button() == Qt.LeftButton and not was_moved and not (event.modifiers() & Qt.ControlModifier):
                 self.scene.clearSelection()
 
@@ -1481,31 +1512,42 @@ class HarnessCADCanvas(QGraphicsView):
 
         super().mouseReleaseEvent(event)
 
-        if hasattr(self, 'active_dragging_nodes') and self.active_dragging_nodes:
+        # 2. Commit dragged node positions and update connector rotations once released
+        if getattr(self, "active_dragging_nodes", None):
             moved_data = {}
             for node_id, old_pos in self.active_dragging_nodes.items():
                 item = self.node_items.get(node_id)
                 if item:
                     center = item.sceneBoundingRect().center()
-                    new_pos = {"x": center.x(), "y": center.y()}
+                    new_pos = {"x": round(center.x(), 1), "y": round(center.y(), 1)}
 
-                    if old_pos["x"] != new_pos["x"] or old_pos["y"] != new_pos["y"]:
+                    if round(old_pos["x"], 1) != new_pos["x"] or round(old_pos["y"], 1) != new_pos["y"]:
                         moved_data[node_id] = new_pos
+
+            self.active_dragging_nodes = {}
 
             if moved_data:
                 self.nodesMoved.emit(moved_data)
 
-            self.active_dragging_nodes = {}
+            # Re-align connector wire-entry sides now that drag is finished
+            if hasattr(self, "_update_connector_rotations"):
+                self._update_connector_rotations()
+                self.update_geometries()
             
     def _update_connector_rotations(self):
-        """Keeps each connector's wire-entry side oriented toward its attached bundle during drags."""
+        """Keeps each connector's wire-entry side oriented toward its attached bundle."""
         if not self.current_project:
             return
+        dragging_ids = getattr(self, "active_dragging_nodes", {})
         bundles = self.current_project.data.get("bundles", [])
+
         for node in self.current_project.data.get("nodes", []):
             if node.get("is_junction", False):
                 continue
             n_id = node["node_id"]
+            if n_id in dragging_ids:
+                continue  # Never mutate item rotation while Qt is actively dragging it
+
             node_item = self.node_items.get(n_id)
             if not node_item or not hasattr(node_item, "set_branch_rotation"):
                 continue
@@ -1804,26 +1846,41 @@ class HarnessCADCanvas(QGraphicsView):
     def _resolve_polyline_target(self, raw_scene_pos: QPointF, anchor_pos: Optional[QPointF] = None) -> dict:
         """
         Resolves the target point for a polyline click/hover:
-        1. Magnetic snap to existing NodeGraphicsItem / JunctionGraphicsItem (radius 22px).
-        2. Magnetic snap onto existing BundleGraphicsItem segments (radius 16px) for mid-bundle T-splits.
+        1. Direct hit or proximity snap to existing NodeGraphicsItem / JunctionGraphicsItem.
+        2. Proximity snap onto existing BundleGraphicsItem segments for mid-bundle T-splits.
         3. Free canvas space constrained by ortho_snap (90°) or angle_snap (15° increments).
         """
-        node_snap_radius = 22.0
+        node_snap_radius = 25.0
         bundle_snap_radius = 16.0
 
-        # 1. Check existing connectors and junctions
+        # 1a. Direct hit check: clicking anywhere inside a connector or junction body connects to it
+        for n_id, item in self.node_items.items():
+            local_pt = item.mapFromScene(raw_scene_pos)
+            if item.contains(local_pt):
+                pt = self._get_item_anchor_pos(n_id) or item.sceneBoundingRect().center()
+                return {
+                    "pos": pt,
+                    "target_type": "node",
+                    "target_id": n_id,
+                    "snapped": True
+                }
+
+        # 1b. Proximity snap check around node anchor or center
         best_node_id = None
         best_node_pos = None
         best_node_dist = node_snap_radius
 
         for n_id, item in self.node_items.items():
-            # Use wire-entry side port for connectors, center for junctions
-            pt = self._get_item_anchor_pos(n_id) or item.sceneBoundingRect().center()
-            dist = math.hypot(raw_scene_pos.x() - pt.x(), raw_scene_pos.y() - pt.y())
+            anchor_pt = self._get_item_anchor_pos(n_id) or item.sceneBoundingRect().center()
+            center_pt = item.sceneBoundingRect().center()
+            dist = min(
+                math.hypot(raw_scene_pos.x() - anchor_pt.x(), raw_scene_pos.y() - anchor_pt.y()),
+                math.hypot(raw_scene_pos.x() - center_pt.x(), raw_scene_pos.y() - center_pt.y())
+            )
             if dist < best_node_dist:
                 best_node_dist = dist
                 best_node_id = n_id
-                best_node_pos = pt
+                best_node_pos = anchor_pt
 
         if best_node_id is not None:
             return {
@@ -1873,7 +1930,6 @@ class HarnessCADCanvas(QGraphicsView):
                 continue
 
             t = ((constrained_pos.x() - p1.x()) * bx + (constrained_pos.y() - p1.y()) * by) / len_sq
-            # Keep away from the immediate endpoints (handled by node snap above)
             if 0.03 < t < 0.97:
                 proj = QPointF(p1.x() + t * bx, p1.y() + t * by)
                 dist = math.hypot(constrained_pos.x() - proj.x(), constrained_pos.y() - proj.y())
@@ -2078,7 +2134,6 @@ class HarnessCADCanvas(QGraphicsView):
             t_id = pt.get("target_id")
 
             if t_type == "node" and t_id:
-                resolved_nodes_by_coord[coord_key] = t_id
                 return t_id
 
             if t_type == "bundle" and t_id:
@@ -2135,3 +2190,11 @@ class HarnessCADCanvas(QGraphicsView):
             main_win.undo_stack.push(cmd)
 
         self.re_load_topology()
+    def _find_node_item_from_hit(self, item):
+        """Walks up the parent chain to find a NodeGraphicsItem or JunctionGraphicsItem."""
+        curr = item
+        while curr is not None:
+            if hasattr(curr, "node_id") and curr.node_id in self.node_items:
+                return self.node_items[curr.node_id]
+            curr = curr.parentItem()
+        return None
