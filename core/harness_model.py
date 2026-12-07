@@ -32,13 +32,20 @@ class HarnessProjectModel:
     def project_name(self) -> str:
         return self.data.get("project_name", "")
 
-    def add_node(self, node_id: str, part_number: str, ref_designator: str, 
-                 x: float, y: float, 
-                 fb_x: Optional[float] = None, fb_y: Optional[float] = None, 
-                 pins: Optional[List[dict]] = None,
-                 table_config: Optional[dict] = None,
-                 is_junction: bool = False,
-                 orientation: str = "front"):
+    def add_node(
+        self,
+        node_id: str,
+        part_number: str,
+        ref_designator: str,
+        x: float,
+        y: float,
+        fb_x: Optional[float] = None,
+        fb_y: Optional[float] = None,
+        pins: Optional[List[dict]] = None,
+        table_config: Optional[dict] = None,
+        is_junction: bool = False,
+        orientation: str = "front"
+    ) -> dict:
         """Adds a physical node with explicit is_junction designation and mounting orientation."""
         norm_orientation = orientation.lower().strip() if orientation else "front"
         if norm_orientation not in self.VALID_ORIENTATIONS:
@@ -46,24 +53,52 @@ class HarnessProjectModel:
                 f"Invalid orientation '{orientation}'. Must be one of {self.VALID_ORIENTATIONS}."
             )
 
-        # ... existing default_columns and default_offset logic ...
+        default_columns = table_config.get("columns", []) if table_config else []
+        if not default_columns:
+            if is_junction:
+                default_columns = [
+                    {"id": "cavity_id", "label": "Port", "width": 35},
+                    {"id": "side", "label": "Side", "width": 45},
+                    {"id": "signal", "label": "Signal", "width": 70},
+                    {"id": "wire_id", "label": "Wire", "width": 60},
+                    {"id": "color", "label": "Color", "width": 45}
+                ]
+            else:
+                default_columns = [
+                    {"id": "cavity", "label": "Cav", "width": 35},
+                    {"id": "pin", "label": "Pin", "width": 35},
+                    {"id": "signal", "label": "Signal", "width": 70},
+                    {"id": "wire_id", "label": "Wire", "width": 60},
+                    {"id": "color", "label": "Color", "width": 45}
+                ]
+
+        default_offset = (
+            table_config.get("offset_2d", {"x": 50, "y": -40})
+            if table_config
+            else {"x": 50, "y": -40}
+        )
+        is_visible = table_config.get("visible", True) if table_config else True
 
         node = {
             "node_id": node_id,
             "part_number": part_number,
             "ref_designator": ref_designator,
+            "is_junction": is_junction,
             "orientation": norm_orientation,
             "position_2d": {"x": x, "y": y},
-            "formboard_position_2d": {"x": fb_x if fb_x is not None else x, "y": fb_y if fb_y is not None else y},
+            "formboard_position_2d": {
+                "x": fb_x if fb_x is not None else x,
+                "y": fb_y if fb_y is not None else y
+            },
             "pins": pins or [],
-            "is_junction": is_junction,
             "table_config": {
                 "offset_2d": default_offset,
                 "columns": default_columns,
-                "visible": True
+                "visible": is_visible
             }
         }
         self.data["nodes"].append(node)
+        return node
 
     def update_node_position(self, node_id: str, x: float, y: float, is_formboard: bool = False):
         """Updates either the drawing position or the 1:1 formboard position of a node."""

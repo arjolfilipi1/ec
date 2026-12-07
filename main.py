@@ -322,6 +322,10 @@ class HarnessEditorWindow(QMainWindow):
         toggle_canvas_grid_action.triggered.connect(self.toggle_canvas_grid)
         toggle_angle_snap_action = canvas_menu.addAction("Angle snap")
         toggle_angle_snap_action.triggered.connect(self.toggle_angle_snap)
+        toggle_draw_mode_action = canvas_menu.addAction("Draw mode")
+        toggle_draw_mode_action.triggered.connect(self.toggle_draw_mode)
+    def toggle_draw_mode(self):
+        self.cad_canvas.set_polyline_draw_mode(not self.cad_canvas.polyline_draw_mode)
     def toggle_canvas_grid(self):
         self.cad_canvas.toggle_grid()
     def toggle_angle_snap(self):

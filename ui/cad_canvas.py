@@ -1,9 +1,9 @@
 from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsTextItem, QGraphicsItem,
                                 QGraphicsLineItem,QGraphicsEllipseItem,QGraphicsItemGroup,QStyle,QLineEdit,
                                  QMenu, QInputDialog, QMessageBox,QDialog,QFormLayout, QComboBox, QDoubleSpinBox, 
-                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem)
+                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem)
 from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint
-from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF
+from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF,QPainterPath
 from core.harness_model import HarnessProjectModel
 import math
 from copy import deepcopy
@@ -1115,6 +1115,9 @@ class HarnessCADCanvas(QGraphicsView):
     tableMoved = pyqtSignal(str, dict)
     gridToggled = pyqtSignal(bool)
     angleSnapToggled = pyqtSignal(bool)
+    polylineDrawModeToggled = pyqtSignal(bool)
+    orthoSnapToggled = pyqtSignal(bool)
+    branchChainCompleted = pyqtSignal(list)
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = QGraphicsScene(self)
@@ -1148,6 +1151,19 @@ class HarnessCADCanvas(QGraphicsView):
         self.wire_items = {}
         self.table_items = {}  # Added to track table items
         self.active_dragging_nodes = {}
+        self.setMouseTracking(True)  # Required so mouseMoveEvent fires without holding a button
+
+        # Polyline branch drawing state
+        self.polyline_draw_mode = False
+        self.ortho_snap = False
+        self._poly_points = []          # List of dicts: {"pos": QPointF, "target_type": str, "target_id": Optional[str]}
+        self._poly_segments = []        # Confirmed segments awaiting chain completion
+        self._poly_preview_path = None  # QGraphicsPathItem showing committed chain in current session
+        self._poly_rubber_line = None   # QGraphicsLineItem from current anchor to cursor
+        self._poly_snap_marker = None   # QGraphicsEllipseItem highlighting magnetic snap target
+        self._poly_length_editor = None # Active inline QLineEdit during vertex length pause
+        self._pending_vertex = None     # Candidate vertex waiting for length_mm confirmation
+        self.branchChainCompleted.connect(self._on_branch_chain_completed)
     def _get_item_anchor_pos(self, node_id: str) -> Optional[QPointF]:
         """Returns the side port position for connectors, or center position for junctions."""
         item = self.node_items.get(node_id)
@@ -1268,6 +1284,20 @@ class HarnessCADCanvas(QGraphicsView):
         self.update_geometries()
     def keyPressEvent(self, event):
         """Handles keyboard shortcuts like Delete key on selected connectors/nodes."""
+        if self.polyline_draw_mode and self._poly_length_editor is None:
+            if event.key() in (Qt.Key_Return, Qt.Key_Enter):
+                self._finish_polyline_chain()
+                event.accept()
+                return
+            elif event.key() == Qt.Key_Escape:
+                if self._poly_points:
+                    # Cancel current uncompleted chain while staying in polyline mode
+                    self._reset_polyline_state()
+                else:
+                    # Exit polyline mode if already idle
+                    self.set_polyline_draw_mode(False)
+                event.accept()
+                return
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             selected_items = self.scene.selectedItems()
             for item in selected_items:
@@ -1340,7 +1370,40 @@ class HarnessCADCanvas(QGraphicsView):
             return
 
         item = self.itemAt(event.pos())
+        if self.polyline_draw_mode:
+            # Ignore canvas clicks while waiting for user to enter/cancel the paused segment length
+            if self._poly_length_editor is not None:
+                self._poly_length_editor.setFocus()
+                event.accept()
+                return
 
+            if event.button() == Qt.LeftButton:
+                scene_pos = self.mapToScene(event.pos())
+                anchor = self._poly_points[-1]["pos"] if self._poly_points else None
+                target = self._resolve_polyline_target(scene_pos, anchor)
+
+                if not self._poly_points:
+                    # First click sets the chain's starting anchor point
+                    self._poly_points.append(target)
+                    self._update_polyline_visuals(target)
+                else:
+                    # Subsequent clicks pause and ask for segment length_mm
+                    self._open_segment_length_pause(target)
+
+                event.accept()
+                return
+
+            elif event.button() == Qt.RightButton:
+                # Right-click finishes the active polyline chain (or exits mode if no points started)
+                if self._poly_segments:
+                    self._finish_polyline_chain()
+                elif self._poly_points:
+                    self._reset_polyline_state()
+                else:
+                    self.set_polyline_draw_mode(False)
+                event.accept()
+                return
+            
         # 2. Left-click on empty canvas space -> pan (unless Shift is held for rubber-band box select)
         if event.button() == Qt.LeftButton and item is None:
             if not (event.modifiers() & Qt.ShiftModifier):
@@ -1380,6 +1443,15 @@ class HarnessCADCanvas(QGraphicsView):
 
     def mouseMoveEvent(self, event):
         """Handles canvas panning while middle button or empty-space left button is held down."""
+        if self.polyline_draw_mode:
+            # Keep rubber-band frozen while length editor is open
+            if self._poly_length_editor is None:
+                scene_pos = self.mapToScene(event.pos())
+                anchor = self._poly_points[-1]["pos"] if self._poly_points else None
+                target = self._resolve_polyline_target(scene_pos, anchor)
+                self._update_polyline_visuals(target)
+            event.accept()
+            return
         if self._panning:
             delta = event.pos() - self._pan_start_pos
             if delta.manhattanLength() > 2:
@@ -1690,3 +1762,376 @@ class HarnessCADCanvas(QGraphicsView):
             )
 
         return proposed_pos
+    def set_polyline_draw_mode(self, enabled: bool):
+        """Enables or disables interactive polyline branch drawing mode."""
+        enabled = bool(enabled)
+        if self.polyline_draw_mode == enabled:
+            return
+        self.polyline_draw_mode = enabled
+        self._reset_polyline_state()
+        if enabled:
+            self.setCursor(Qt.CrossCursor)
+        else:
+            self.unsetCursor()
+        self.polylineDrawModeToggled.emit(self.polyline_draw_mode)
+
+    def toggle_polyline_draw_mode(self) -> bool:
+        """Toggles polyline branch drawing mode and returns the new state."""
+        self.set_polyline_draw_mode(not self.polyline_draw_mode)
+        return self.polyline_draw_mode
+
+    def set_ortho_snap_enabled(self, enabled: bool):
+        """Enables or disables 90-degree orthogonal snapping during polyline drawing."""
+        self.ortho_snap = bool(enabled)
+        self.orthoSnapToggled.emit(self.ortho_snap)
+
+    def _reset_polyline_state(self):
+        """Removes all temporary rubber-band lines, snap markers, and active inline editors."""
+        if self._poly_length_editor is not None:
+            self._poly_length_editor.deleteLater()
+            self._poly_length_editor = None
+
+        for attr in ("_poly_preview_path", "_poly_rubber_line", "_poly_snap_marker"):
+            item = getattr(self, attr, None)
+            if item is not None:
+                if item.scene():
+                    item.scene().removeItem(item)
+                setattr(self, attr, None)
+
+        self._poly_points.clear()
+        self._poly_segments.clear()
+        self._pending_vertex = None
+    def _resolve_polyline_target(self, raw_scene_pos: QPointF, anchor_pos: Optional[QPointF] = None) -> dict:
+        """
+        Resolves the target point for a polyline click/hover:
+        1. Magnetic snap to existing NodeGraphicsItem / JunctionGraphicsItem (radius 22px).
+        2. Magnetic snap onto existing BundleGraphicsItem segments (radius 16px) for mid-bundle T-splits.
+        3. Free canvas space constrained by ortho_snap (90°) or angle_snap (15° increments).
+        """
+        node_snap_radius = 22.0
+        bundle_snap_radius = 16.0
+
+        # 1. Check existing connectors and junctions
+        best_node_id = None
+        best_node_pos = None
+        best_node_dist = node_snap_radius
+
+        for n_id, item in self.node_items.items():
+            # Use wire-entry side port for connectors, center for junctions
+            pt = self._get_item_anchor_pos(n_id) or item.sceneBoundingRect().center()
+            dist = math.hypot(raw_scene_pos.x() - pt.x(), raw_scene_pos.y() - pt.y())
+            if dist < best_node_dist:
+                best_node_dist = dist
+                best_node_id = n_id
+                best_node_pos = pt
+
+        if best_node_id is not None:
+            return {
+                "pos": best_node_pos,
+                "target_type": "node",
+                "target_id": best_node_id,
+                "snapped": True
+            }
+
+        # Apply angular constraints (ortho_snap takes precedence over angle_snap)
+        constrained_pos = QPointF(raw_scene_pos)
+        if anchor_pos is not None:
+            dx = raw_scene_pos.x() - anchor_pos.x()
+            dy = raw_scene_pos.y() - anchor_pos.y()
+            dist = math.hypot(dx, dy)
+            if dist > 1e-3:
+                raw_deg = math.degrees(math.atan2(dy, dx))
+                if getattr(self, "ortho_snap", False):
+                    snapped_deg = round(raw_deg / 90.0) * 90.0
+                    rad = math.radians(snapped_deg)
+                    constrained_pos = QPointF(
+                        anchor_pos.x() + dist * math.cos(rad),
+                        anchor_pos.y() + dist * math.sin(rad)
+                    )
+                elif getattr(self, "snap_angles", False):
+                    step = getattr(self, "angle_snap_step", 15.0)
+                    tol = getattr(self, "angle_snap_tolerance", 3.5)
+                    snapped_deg = round(raw_deg / step) * step
+                    if abs(raw_deg - snapped_deg) <= tol:
+                        rad = math.radians(snapped_deg)
+                        constrained_pos = QPointF(
+                            anchor_pos.x() + dist * math.cos(rad),
+                            anchor_pos.y() + dist * math.sin(rad)
+                        )
+
+        # 2. Check existing bundle segments for mid-bundle T-junction splitting
+        best_bundle_id = None
+        best_proj_pos = None
+        best_bundle_dist = bundle_snap_radius
+
+        for b_id, b_item in self.bundle_items.items():
+            line = b_item.line()
+            p1, p2 = line.p1(), line.p2()
+            bx, by = p2.x() - p1.x(), p2.y() - p1.y()
+            len_sq = bx * bx + by * by
+            if len_sq < 1e-5:
+                continue
+
+            t = ((constrained_pos.x() - p1.x()) * bx + (constrained_pos.y() - p1.y()) * by) / len_sq
+            # Keep away from the immediate endpoints (handled by node snap above)
+            if 0.03 < t < 0.97:
+                proj = QPointF(p1.x() + t * bx, p1.y() + t * by)
+                dist = math.hypot(constrained_pos.x() - proj.x(), constrained_pos.y() - proj.y())
+                if dist < best_bundle_dist:
+                    best_bundle_dist = dist
+                    best_bundle_id = b_id
+                    best_proj_pos = proj
+
+        if best_bundle_id is not None:
+            return {
+                "pos": best_proj_pos,
+                "target_type": "bundle",
+                "target_id": best_bundle_id,
+                "snapped": True
+            }
+
+        # 3. Free space -> creates a new intermediate junction point
+        return {
+            "pos": constrained_pos,
+            "target_type": "new_junction",
+            "target_id": None,
+            "snapped": False
+        }
+
+    def _update_polyline_visuals(self, cursor_target: Optional[dict] = None):
+        """Updates the temporary preview path, rubber-band segment, and snap ring."""
+        # Ensure preview graphics items exist in the scene
+        if self._poly_preview_path is None:
+            self._poly_preview_path = QGraphicsPathItem()
+            self._poly_preview_path.setPen(QPen(QColor(41, 128, 185), 4, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            self._poly_preview_path.setZValue(10)
+            self.scene.addItem(self._poly_preview_path)
+
+        if self._poly_rubber_line is None:
+            self._poly_rubber_line = QGraphicsLineItem()
+            self._poly_rubber_line.setPen(QPen(QColor(52, 152, 219), 2.5, Qt.DashLine, Qt.RoundCap))
+            self._poly_rubber_line.setZValue(11)
+            self.scene.addItem(self._poly_rubber_line)
+
+        if self._poly_snap_marker is None:
+            self._poly_snap_marker = QGraphicsEllipseItem(-7, -7, 14, 14)
+            self._poly_snap_marker.setPen(QPen(QColor(46, 204, 113), 2.5))
+            self._poly_snap_marker.setBrush(QBrush(QColor(46, 204, 113, 60)))
+            self._poly_snap_marker.setZValue(12)
+            self._poly_snap_marker.hide()
+            self.scene.addItem(self._poly_snap_marker)
+
+        # Draw committed vertices in the current polyline chain
+        path = QPainterPath()
+        if self._poly_points:
+            path.moveTo(self._poly_points[0]["pos"])
+            for pt_info in self._poly_points[1:]:
+                path.lineTo(pt_info["pos"])
+        self._poly_preview_path.setPath(path)
+
+        # Draw active rubber-band line from last anchor to cursor (or pending paused vertex)
+        if self._poly_points and (cursor_target is not None or self._pending_vertex is not None):
+            anchor = self._poly_points[-1]["pos"]
+            end_pt = self._pending_vertex["pos"] if self._pending_vertex else cursor_target["pos"]
+            self._poly_rubber_line.setLine(anchor.x(), anchor.y(), end_pt.x(), end_pt.y())
+            self._poly_rubber_line.show()
+        else:
+            self._poly_rubber_line.hide()
+
+        # Highlight magnetic snap point when hovering over a node, junction, or bundle
+        active_target = self._pending_vertex or cursor_target
+        if active_target and active_target.get("snapped"):
+            self._poly_snap_marker.setPos(active_target["pos"])
+            self._poly_snap_marker.show()
+        else:
+            self._poly_snap_marker.hide()
+
+    def _open_segment_length_pause(self, target_info: dict):
+        """Pauses polyline tracking and opens a lightweight QLineEdit near the clicked vertex for length_mm."""
+        if self._poly_length_editor is not None:
+            self._poly_length_editor.deleteLater()
+            self._poly_length_editor = None
+
+        self._pending_vertex = target_info
+        self._update_polyline_visuals()
+
+        anchor = self._poly_points[-1]["pos"]
+        end_pt = target_info["pos"]
+        default_len = int(round(math.hypot(end_pt.x() - anchor.x(), end_pt.y() - anchor.y())))
+
+        view_pos = self.mapFromScene(end_pt)
+        editor = QLineEdit(self)
+        editor.setPlaceholderText(f"{default_len} mm")
+        editor.setGeometry(int(view_pos.x() + 12), int(view_pos.y() - 14), 95, 26)
+        editor.setStyleSheet(
+            "background: #ffffff; border: 2px solid #2980b9; border-radius: 4px; "
+            "padding: 2px 6px; font-weight: bold; color: #2c3e50;"
+        )
+        editor.show()
+        editor.setFocus()
+        self._poly_length_editor = editor
+
+        # Intercept Enter/Return (confirm) and Esc (cancel segment without exiting polyline mode)
+        orig_key_press = editor.keyPressEvent
+
+        def editor_key_press(ev):
+            if ev.key() in (Qt.Key_Return, Qt.Key_Enter):
+                raw_txt = editor.text().strip()
+                if not raw_txt:
+                    length_val = float(default_len)
+                else:
+                    try:
+                        length_val = float(raw_txt)
+                    except ValueError:
+                        editor.selectAll()
+                        return
+                self._commit_pending_segment(length_val)
+                ev.accept()
+                return
+            elif ev.key() == Qt.Key_Escape:
+                self._cancel_pending_segment()
+                ev.accept()
+                return
+            orig_key_press(ev)
+
+        editor.keyPressEvent = editor_key_press
+
+    def _commit_pending_segment(self, length_mm: float):
+        """Confirms the paused segment with length_mm and resumes rubber-band drawing from the new vertex."""
+        if not self._pending_vertex or not self._poly_points:
+            return
+
+        start_pt = self._poly_points[-1]
+        end_pt = self._pending_vertex
+
+        self._poly_segments.append({
+            "start": {
+                "x": round(start_pt["pos"].x(), 1),
+                "y": round(start_pt["pos"].y(), 1),
+                "target_type": start_pt["target_type"],
+                "target_id": start_pt["target_id"],
+            },
+            "end": {
+                "x": round(end_pt["pos"].x(), 1),
+                "y": round(end_pt["pos"].y(), 1),
+                "target_type": end_pt["target_type"],
+                "target_id": end_pt["target_id"],
+            },
+            "length_mm": round(float(length_mm), 1),
+        })
+
+        self._poly_points.append(end_pt)
+        self._pending_vertex = None
+
+        if self._poly_length_editor is not None:
+            self._poly_length_editor.deleteLater()
+            self._poly_length_editor = None
+
+        self._update_polyline_visuals()
+
+    def _cancel_pending_segment(self):
+        """Cancels only the paused vertex segment and resumes rubber-band tracking from the prior anchor."""
+        self._pending_vertex = None
+        if self._poly_length_editor is not None:
+            self._poly_length_editor.deleteLater()
+            self._poly_length_editor = None
+        self._update_polyline_visuals()
+
+    def _finish_polyline_chain(self):
+        """Completes the polyline chain, cleans up preview items, and emits branchChainCompleted(list)."""
+        segments = list(self._poly_segments)
+        print("poly finished")
+        self._reset_polyline_state()
+        if segments:
+            self.branchChainCompleted.emit(segments)
+    def _on_branch_chain_completed(self, segments: list):
+        """Commits a completed polyline chain to HarnessProjectModel with a single undo/redo step."""
+        if not segments or not self.current_project:
+            return
+
+        model = self.current_project
+        old_data = deepcopy(model.data)
+
+        # Cache created/split node IDs by rounded (x, y) so consecutive segments share vertices
+        resolved_nodes_by_coord = {}
+
+        # Track auto-incrementing Z-junction designators (Z1, Z2, ...)
+        existing_z_nums = []
+        for n in model.data.get("nodes", []):
+            ref = str(n.get("ref_designator", "")).upper()
+            if ref.startswith("Z") and ref[1:].isdigit():
+                existing_z_nums.append(int(ref[1:]))
+        next_z_idx = (max(existing_z_nums) + 1) if existing_z_nums else 1
+
+        def next_junction_ref() -> str:
+            nonlocal next_z_idx
+            ref = f"Z{next_z_idx}"
+            next_z_idx += 1
+            return ref
+
+        def resolve_vertex(pt: dict) -> Optional[str]:
+            coord_key = (round(float(pt["x"]), 1), round(float(pt["y"]), 1))
+            if coord_key in resolved_nodes_by_coord:
+                return resolved_nodes_by_coord[coord_key]
+
+            t_type = pt.get("target_type")
+            t_id = pt.get("target_id")
+
+            if t_type == "node" and t_id:
+                resolved_nodes_by_coord[coord_key] = t_id
+                return t_id
+
+            if t_type == "bundle" and t_id:
+                # Split existing bundle at snapped projection point and return the new Z-junction ID
+                j_ref = next_junction_ref()
+                j_id = model.break_bundle(t_id, j_ref, coord_key[0], coord_key[1])
+                if j_id:
+                    resolved_nodes_by_coord[coord_key] = j_id
+                    return j_id
+
+            # Default / "new_junction": create a standalone intermediate Z-junction node
+            j_ref = next_junction_ref()
+            j_id = f"node_z_{uuid.uuid4().hex[:4].upper()}"
+            model.add_node(
+                node_id=j_id,
+                part_number="SPLICE-Z-JUNCTION",
+                ref_designator=j_ref,
+                x=coord_key[0],
+                y=coord_key[1],
+                fb_x=coord_key[0],
+                fb_y=coord_key[1],
+                pins=[],
+                is_junction=True,
+            )
+            resolved_nodes_by_coord[coord_key] = j_id
+            return j_id
+
+        created_count = 0
+        for seg in segments:
+            start_node_id = resolve_vertex(seg["start"])
+            end_node_id = resolve_vertex(seg["end"])
+
+            if not start_node_id or not end_node_id or start_node_id == end_node_id:
+                continue
+
+            bundle_id = f"BUN-{uuid.uuid4().hex[:4].upper()}"
+            length_mm = float(seg.get("length_mm", 0.0))
+            model.add_bundle(
+                bundle_id=bundle_id,
+                start_node_id=start_node_id,
+                end_node_id=end_node_id,
+                length_mm=length_mm,
+            )
+            created_count += 1
+
+        if created_count == 0:
+            return
+
+        new_data = deepcopy(model.data)
+        main_win = getattr(self, "main_window", None)
+        if main_win and hasattr(main_win, "undo_stack"):
+            desc = f"Draw Branch Chain ({created_count} segment{'s' if created_count != 1 else ''})"
+            cmd = MergeCommand(model, old_data, new_data, self.re_load_topology, description=desc)
+            main_win.undo_stack.push(cmd)
+
+        self.re_load_topology()
