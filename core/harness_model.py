@@ -8,15 +8,24 @@ class HarnessProjectModel:
     """Manages the hierarchical in-memory representation of a harness project,
     supporting dual coordinates, composite cables, coverings, and topology routing."""
     VALID_ORIENTATIONS = ("front", "left", "right", "up", "down")
+    DEFAULT_TOLERANCE_TABLE = [
+        {"index": 0, "min": 0.0, "max": 100.0, "upper": 3.0, "lower": 3.0},
+        {"index": 1, "min": 100.0, "max": 9999.0, "upper": 5.0, "lower": 5.0}
+        ]
     def __init__(self, project_data: Optional[dict] = None):
         if project_data:
             self.data = project_data
+            if not isinstance(self.data.get("tolerances"), list):
+                self.data["tolerances"] = copy.deepcopy(self.DEFAULT_TOLERANCE_TABLE)
+            self.data.setdefault("reference_pdf", None)
         else:
             self.data = {
                 "project_id": "",
                 "project_name": "New Harness Project",
                 "revision": "A",
                 "units": "MM_AWG",
+                "tolerances": copy.deepcopy(self.DEFAULT_TOLERANCE_TABLE),
+                "reference_pdf": None,
                 "nodes": [],
                 "bundles": [],
                 "twisted_pairs": [],
@@ -45,7 +54,7 @@ class HarnessProjectModel:
         table_config: Optional[dict] = None,
         is_junction: bool = False,
         orientation: str = "front"
-    ) -> dict:
+        ) -> dict:
         """Adds a physical node with explicit is_junction designation and mounting orientation."""
         norm_orientation = orientation.lower().strip() if orientation else "front"
         if norm_orientation not in self.VALID_ORIENTATIONS:
@@ -743,3 +752,104 @@ class HarnessProjectModel:
         self.data["twisted_pairs"] = [
             tp for tp in self.data.get("twisted_pairs", []) if tp["pair_id"] != pair_id
         ]
+    def set_reference_pdf(
+        self,
+        file_path: str,
+        page_index: int = 0,
+        x: float = 0.0,
+        y: float = 0.0,
+        scale: float = 1.0,
+        opacity: float = 0.5,
+        visible: bool = True
+    ) -> dict:
+        """Sets or replaces the harness-wide reference PDF underlay configuration."""
+        if page_index < 0:
+            raise ValueError("page_index must be >= 0.")
+        if scale <= 0:
+            raise ValueError("scale must be > 0.")
+
+        clamped_opacity = max(0.0, min(1.0, float(opacity)))
+
+        self.data["reference_pdf"] = {
+            "file_path": file_path,
+            "page_index": int(page_index),
+            "x": float(x),
+            "y": float(y),
+            "scale": float(scale),
+            "opacity": clamped_opacity,
+            "visible": bool(visible)
+        }
+        return self.data["reference_pdf"]
+
+    def update_reference_pdf(
+        self,
+        page_index: Optional[int] = None,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        scale: Optional[float] = None,
+        opacity: Optional[float] = None,
+        visible: Optional[bool] = None
+    ) -> Optional[dict]:
+        """Partially updates transform, page, opacity, or visibility of an existing reference PDF."""
+        pdf_cfg = self.data.get("reference_pdf")
+        if not pdf_cfg:
+            return None
+
+        if page_index is not None:
+            if page_index < 0:
+                raise ValueError("page_index must be >= 0.")
+            pdf_cfg["page_index"] = int(page_index)
+        if x is not None:
+            pdf_cfg["x"] = float(x)
+        if y is not None:
+            pdf_cfg["y"] = float(y)
+        if scale is not None:
+            if scale <= 0:
+                raise ValueError("scale must be > 0.")
+            pdf_cfg["scale"] = float(scale)
+        if opacity is not None:
+            pdf_cfg["opacity"] = max(0.0, min(1.0, float(opacity)))
+        if visible is not None:
+            pdf_cfg["visible"] = bool(visible)
+
+        return pdf_cfg
+
+    def clear_reference_pdf(self):
+        """Removes the reference PDF underlay from the project."""
+        self.data["reference_pdf"] = None
+    def set_tolerance_table(self, rules: List[dict]) -> List[dict]:
+        """Replaces the project general length tolerance table and normalizes indices."""
+        sorted_rules = sorted(rules, key=lambda r: float(r["min"]))
+        normalized = []
+        for idx, rule in enumerate(sorted_rules):
+            min_val = float(rule["min"])
+            max_val = float(rule["max"])
+            if max_val <= min_val:
+                raise ValueError(f"Tolerance row {idx}: max ({max_val}) must be greater than min ({min_val}).")
+
+            normalized.append({
+                "index": idx,
+                "min": min_val,
+                "max": max_val,
+                "upper": float(rule["upper"]),
+                "lower": float(rule["lower"])
+            })
+
+        self.data["tolerances"] = normalized
+        return normalized
+
+    def get_tolerance_for_length(self, length_mm: float) -> Optional[dict]:
+        """Returns the matching {'index', 'min', 'max', 'upper', 'lower'} rule for a given length in mm."""
+        rules = sorted(self.data.get("tolerances", []), key=lambda r: r.get("index", 0))
+        for i, rule in enumerate(rules):
+            min_v = rule.get("min", 0.0)
+            max_v = rule.get("max", 9999.0)
+            if i == 0:
+                if min_v <= length_mm <= max_v:
+                    return rule
+            else:
+                if min_v < length_mm <= max_v:
+                    return rule
+
+        # Fallback to the highest tier if length exceeds the largest max (e.g. > 9999)
+        return rules[-1] if rules else None

@@ -1,18 +1,40 @@
 from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem, QGraphicsTextItem, QGraphicsItem,
                                 QGraphicsLineItem,QGraphicsEllipseItem,QGraphicsItemGroup,QStyle,QLineEdit,
                                  QMenu, QInputDialog, QMessageBox,QDialog,QFormLayout, QComboBox, QDoubleSpinBox, 
-                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem,QApplication)
+                                 QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem,QApplication,
+                                 QGraphicsPixmapItem , QFileDialog)
 from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint
-from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF,QPainterPath
+from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF,QPainterPath,QImage
 from core.harness_model import HarnessProjectModel
 import math
+import pymupdf  # PyMuPDF
+import os
 from copy import deepcopy
 from database import DatabaseManager
 from commands.harness_commands import MergeCommand
 from ui.bundle_dialog import BundlePropertiesDialog
 import uuid
 from typing import Optional
+from ui.canvas_dialogs import ReferencePdfDialog
+class ReferencePdfUnderlayItem(QGraphicsPixmapItem):
+    """Non-interactive AutoCAD-style PDF underlay rendered behind all harness elements."""
 
+    def __init__(self, pixmap: QPixmap):
+        super().__init__(pixmap)
+        self.setZValue(-100)  # Always render behind grid overlays, bundles, wires, and nodes
+        self.setAcceptedMouseButtons(Qt.NoButton)
+        self.setAcceptHoverEvents(False)
+        self.setFlag(QGraphicsItem.ItemIsSelectable, False)
+        self.setFlag(QGraphicsItem.ItemIsMovable, False)
+        self.setTransformationMode(Qt.SmoothTransformation)
+
+    def shape(self) -> QPainterPath:
+        # Empty hit-test shape ensures view.itemAt() ignores the underlay completely
+        return QPainterPath()
+
+    def contains(self, point: QPointF) -> bool:
+        return False
+        
 class BundlePatternFactory:
     """Generates seamlessly repeating pixmap patterns for harness bundle covering"""
 
@@ -1139,6 +1161,7 @@ class HarnessCADCanvas(QGraphicsView):
     polylineDrawModeToggled = pyqtSignal(bool)
     orthoSnapToggled = pyqtSignal(bool)
     branchChainCompleted = pyqtSignal(list)
+    addConnectorRequested = pyqtSignal(float, float)
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = QGraphicsScene(self)
@@ -1185,6 +1208,13 @@ class HarnessCADCanvas(QGraphicsView):
         self._poly_length_editor = None # Active inline QLineEdit during vertex length pause
         self._pending_vertex = None     # Candidate vertex waiting for length_mm confirmation
         self.branchChainCompleted.connect(self._on_branch_chain_completed)
+        self.underlay_item = None
+        self._cached_pdf_key = None       # (file_path, page_index)
+        self._cached_pdf_pixmap = None    # Cached QPixmap so scale/opacity updates are instant
+        self._cached_pdf_pages = 1
+        self._calibrating_pdf = False
+        self._calib_points = []
+        self._calib_preview_line = None
     def _get_item_anchor_pos(self, node_id: str) -> Optional[QPointF]:
         """Returns the side port position for connectors, or center position for junctions."""
         item = self.node_items.get(node_id)
@@ -1203,7 +1233,8 @@ class HarnessCADCanvas(QGraphicsView):
         self.bundle_items.clear()
         self.wire_items.clear()
         self.table_items.clear()
-        
+        self.underlay_item = None
+        self._render_reference_pdf()
         data = current_project.data
         
         # 1. Create Node, Junction & Attached Table Items
@@ -1327,42 +1358,50 @@ class HarnessCADCanvas(QGraphicsView):
                     event.accept()
                     return
         super().keyPressEvent(event)
+        
     def update_geometries(self):
-        if not self.current_project:
+        if not self.current_project or getattr(self, "_updating_geometries", False):
             return
-        self._update_connector_rotations()
-        # Update bundles using connector side ports (and center for junctions)
-        for bundle in self.current_project.data.get("bundles", []):
-            b_id = bundle["bundle_id"]
-            b_item = self.bundle_items.get(b_id)
-            if b_item:
-                p1 = self._get_item_anchor_pos(bundle["start_node_id"])
-                p2 = self._get_item_anchor_pos(bundle["end_node_id"])
-                if p1 is not None and p2 is not None:
-                    b_item.update_endpoints(p1, p2)
 
-        # Update connector tables to follow their parent nodes if not actively being dragged
-        for node in self.current_project.data.get("nodes", []):
-            n_id = node["node_id"]
-            node_item = self.node_items.get(n_id)
-            table_item = self.table_items.get(n_id)
-            if node_item and table_item and not table_item.isSelected():
-                node_center = node_item.sceneBoundingRect().center()
-                offset = node.get("table_config", {}).get("offset_2d", {"x": 50, "y": -40})
-                table_item.setPos(node_center.x() + offset["x"], node_center.y() + offset["y"])
+        self._updating_geometries = True
+        try:
+            # 1. Live-rotate connectors FIRST so get_bundle_anchor_pos() reflects the new angle immediately
+            self._update_connector_rotations()
 
-        # Update wires (also fixes multi-segment wire rendering across all routed_bundle_ids)
-        for wire in self.current_project.data.get("wires", []):
-            w_id = wire["wire_id"]
-            w_item = self.wire_items.get(w_id)
-            if w_item:
-                routed = wire.get("routed_bundle_ids", [])
-                if routed and routed[0] in self.bundle_items:
-                    b_item = self.bundle_items[routed[0]]
-                    line = b_item.line()
-                    p1 = QPointF(line.x1(), line.y1())
-                    p2 = QPointF(line.x2(), line.y2())
-                    w_item.update_geometry(p1, p2, offset=-4)
+            # 2. Update bundles using the newly rotated connector side ports (and center for junctions)
+            for bundle in self.current_project.data.get("bundles", []):
+                b_id = bundle["bundle_id"]
+                b_item = self.bundle_items.get(b_id)
+                if b_item:
+                    p1 = self._get_item_anchor_pos(bundle["start_node_id"])
+                    p2 = self._get_item_anchor_pos(bundle["end_node_id"])
+                    if p1 is not None and p2 is not None:
+                        b_item.update_endpoints(p1, p2)
+
+            # 3. Update connector tables to follow their parent nodes
+            for node in self.current_project.data.get("nodes", []):
+                n_id = node["node_id"]
+                node_item = self.node_items.get(n_id)
+                table_item = self.table_items.get(n_id)
+                if node_item and table_item and not table_item.isSelected():
+                    node_center = node_item.pos()
+                    offset = node.get("table_config", {}).get("offset_2d", {"x": 50, "y": -40})
+                    table_item.setPos(node_center.x() + offset["x"], node_center.y() + offset["y"])
+
+            # 4. Update exposed breakout wire traces along routed[0]
+            for wire in self.current_project.data.get("wires", []):
+                w_id = wire["wire_id"]
+                w_item = self.wire_items.get(w_id)
+                if w_item:
+                    routed = wire.get("routed_bundle_ids", [])
+                    if routed and routed[0] in self.bundle_items:
+                        b_item = self.bundle_items[routed[0]]
+                        line = b_item.line()
+                        p1 = QPointF(line.x1(), line.y1())
+                        p2 = QPointF(line.x2(), line.y2())
+                        w_item.update_geometry(p1, p2, offset=-4)
+        finally:
+            self._updating_geometries = False
 
     def on_node_moved(self):
         self.update_geometries()
@@ -1381,6 +1420,26 @@ class HarnessCADCanvas(QGraphicsView):
                 self.centerOn(node_item)
 
     def mousePressEvent(self, event):
+        if self._calibrating_pdf:
+            if event.button() == Qt.LeftButton:
+                pt = self.mapToScene(event.pos())
+                self._calib_points.append(pt)
+                if len(self._calib_points) == 1:
+                    self._calib_preview_line = QGraphicsLineItem(pt.x(), pt.y(), pt.x(), pt.y())
+                    self._calib_preview_line.setPen(QPen(QColor(231, 76, 60), 2, Qt.DashLine))
+                    self._calib_preview_line.setZValue(20)
+                    self.scene.addItem(self._calib_preview_line)
+                elif len(self._calib_points) >= 2:
+                    self._finish_pdf_calibration(self._calib_points[0], self._calib_points[1])
+            elif event.button() == Qt.RightButton:
+                self._calibrating_pdf = False
+                self._calib_points.clear()
+                self.unsetCursor()
+                if self._calib_preview_line and self._calib_preview_line.scene():
+                    self.scene.removeItem(self._calib_preview_line)
+                self._calib_preview_line = None
+            event.accept()
+            return
         # 1. Polyline branch drawing mode takes priority
         if self.polyline_draw_mode:
             if self._poly_length_editor is not None:
@@ -1412,26 +1471,19 @@ class HarnessCADCanvas(QGraphicsView):
                 event.accept()
                 return
 
-        # 2. Middle-button pan works anywhere (even on top of items)
+        # 2. Middle-button pan works anywhere on the canvas
         if event.button() == Qt.MiddleButton:
             self._panning = True
-            self._pan_moved = False
             self._pan_start_pos = event.pos()
             self.setCursor(Qt.ClosedHandCursor)
             event.accept()
             return
 
+        # 3. Right-click on empty canvas space -> handled in contextMenuEvent
         item = self.itemAt(event.pos())
-
-        # 3. Left-click on empty canvas space -> pan (unless Shift is held for rubber-band box select)
-        if event.button() == Qt.LeftButton and item is None:
-            if not (event.modifiers() & Qt.ShiftModifier):
-                self._panning = True
-                self._pan_moved = False
-                self._pan_start_pos = event.pos()
-                self.setCursor(Qt.ClosedHandCursor)
-                event.accept()
-                return
+        if event.button() == Qt.RightButton and item is None:
+            event.accept()
+            return
 
         # 4. Identify clicked node/junction BEFORE super().mousePressEvent starts dragging
         node_item = self._find_node_item_from_hit(item)
@@ -1443,14 +1495,13 @@ class HarnessCADCanvas(QGraphicsView):
                         sel.setSelected(False)
                 node_item.setSelected(True)
 
-            # Record starting positions BEFORE Qt moves anything (prevents snap_connector_position lockup)
             self.active_dragging_nodes = {}
             for sel in self.scene.selectedItems():
                 if hasattr(sel, "node_id"):
-                    center = sel.sceneBoundingRect().center()
+                    center = sel.pos()
                     self.active_dragging_nodes[sel.node_id] = {"x": center.x(), "y": center.y()}
             if node_item.node_id not in self.active_dragging_nodes:
-                center = node_item.sceneBoundingRect().center()
+                center = node_item.pos()
                 self.active_dragging_nodes[node_item.node_id] = {"x": center.x(), "y": center.y()}
         else:
             if not (event.modifiers() & Qt.ControlModifier):
@@ -1459,9 +1510,16 @@ class HarnessCADCanvas(QGraphicsView):
                         sel.setSelected(False)
             self.active_dragging_nodes = {}
 
+        # Left-click on empty space naturally falls through to QGraphicsView's RubberBandDrag
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        if self._calibrating_pdf and len(self._calib_points) == 1 and self._calib_preview_line:
+            p1 = self._calib_points[0]
+            p2 = self.mapToScene(event.pos())
+            self._calib_preview_line.setLine(p1.x(), p1.y(), p2.x(), p2.y())
+            event.accept()
+            return
         # 1. Polyline rubber-band preview & hover highlight
         if self.polyline_draw_mode:
             if self._poly_length_editor is None:
@@ -1482,11 +1540,9 @@ class HarnessCADCanvas(QGraphicsView):
             event.accept()
             return
 
-        # 2. Canvas panning
+        # 2. Middle-button canvas panning
         if self._panning:
             delta = event.pos() - self._pan_start_pos
-            if delta.manhattanLength() > 2:
-                self._pan_moved = True
             self._pan_start_pos = event.pos()
 
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
@@ -1498,27 +1554,22 @@ class HarnessCADCanvas(QGraphicsView):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
-        # 1. End canvas panning
-        if self._panning and event.button() in (Qt.MiddleButton, Qt.LeftButton):
-            was_moved = getattr(self, "_pan_moved", False)
+        # 1. End middle-button canvas panning
+        if event.button() == Qt.MiddleButton and self._panning:
             self._panning = False
             self.unsetCursor()
-
-            if event.button() == Qt.LeftButton and not was_moved and not (event.modifiers() & Qt.ControlModifier):
-                self.scene.clearSelection()
-
             event.accept()
             return
 
         super().mouseReleaseEvent(event)
 
-        # 2. Commit dragged node positions and update connector rotations once released
+        # 2. Commit dragged node positions
         if getattr(self, "active_dragging_nodes", None):
             moved_data = {}
             for node_id, old_pos in self.active_dragging_nodes.items():
                 item = self.node_items.get(node_id)
                 if item:
-                    center = item.sceneBoundingRect().center()
+                    center = item.pos()
                     new_pos = {"x": round(center.x(), 1), "y": round(center.y(), 1)}
 
                     if round(old_pos["x"], 1) != new_pos["x"] or round(old_pos["y"], 1) != new_pos["y"]:
@@ -1528,26 +1579,60 @@ class HarnessCADCanvas(QGraphicsView):
 
             if moved_data:
                 self.nodesMoved.emit(moved_data)
+    def contextMenuEvent(self, event):
+        """Shows a context menu when right-clicking empty canvas space."""
+        if self.polyline_draw_mode:
+            event.accept()
+            return
 
-            # Re-align connector wire-entry sides now that drag is finished
-            if hasattr(self, "_update_connector_rotations"):
-                self._update_connector_rotations()
-                self.update_geometries()
-            
+        item = self.itemAt(event.pos())
+        if item is not None:
+            # Forward right-clicks on items (like BundleGraphicsItem or FixtureGraphicsItem) to the scene
+            super().contextMenuEvent(event)
+            return
+
+        menu = QMenu(self)
+        add_connector_action = menu.addAction("Add Connector")
+        menu.addSeparator()
+
+        pdf_menu = menu.addMenu("Reference PDF")
+        import_pdf_action = pdf_menu.addAction("Import PDF Underlay...")
+        has_pdf = bool((self.current_project.data.get("reference_pdf") or {}).get("file_path")) if self.current_project else False
+        calibrate_pdf_action = pdf_menu.addAction("Calibrate Scale (2 Points)...")
+        settings_pdf_action = pdf_menu.addAction("PDF Settings (Scale / Opacity)...")
+        remove_pdf_action = pdf_menu.addAction("Remove PDF Underlay")
+
+        calibrate_pdf_action.setEnabled(has_pdf)
+        settings_pdf_action.setEnabled(has_pdf)
+        remove_pdf_action.setEnabled(has_pdf)
+
+        chosen = menu.exec_(event.globalPos())
+        if chosen == add_connector_action:
+            scene_pos = self.mapToScene(event.pos())
+            self.addConnectorRequested.emit(round(scene_pos.x(), 1), round(scene_pos.y(), 1))
+        elif chosen == import_pdf_action:
+            self.import_reference_pdf()
+        elif chosen == calibrate_pdf_action:
+            self.start_pdf_two_point_calibration()
+        elif chosen == settings_pdf_action:
+            self.configure_reference_pdf()
+        elif chosen == remove_pdf_action and self.current_project:
+            self.current_project.clear_reference_pdf()
+            self._cached_pdf_key = None
+            self._render_reference_pdf()
+
+        event.accept()
     def _update_connector_rotations(self):
-        """Keeps each connector's wire-entry side oriented toward its attached bundle."""
+        """Live-updates every connector's wire-entry orientation toward its attached bundle."""
         if not self.current_project:
             return
-        dragging_ids = getattr(self, "active_dragging_nodes", {})
-        bundles = self.current_project.data.get("bundles", [])
 
+        bundles = self.current_project.data.get("bundles", [])
         for node in self.current_project.data.get("nodes", []):
             if node.get("is_junction", False):
                 continue
-            n_id = node["node_id"]
-            if n_id in dragging_ids:
-                continue  # Never mutate item rotation while Qt is actively dragging it
 
+            n_id = node["node_id"]
             node_item = self.node_items.get(n_id)
             if not node_item or not hasattr(node_item, "set_branch_rotation"):
                 continue
@@ -1565,12 +1650,16 @@ class HarnessCADCanvas(QGraphicsView):
             s_item = self.node_items.get(s_id)
             e_item = self.node_items.get(e_id)
             if s_item and e_item:
-                sp = s_item.sceneBoundingRect().center()
-                ep = e_item.sceneBoundingRect().center()
-                angle = math.degrees(math.atan2(ep.y() - sp.y(), ep.x() - sp.x()))
-                if e_id == n_id:
-                    angle += 180.0
-                node_item.set_branch_rotation(angle)
+                # Use pos() directly (exact item center) rather than rotated sceneBoundingRect()
+                sp = s_item.pos()
+                ep = e_item.pos()
+                dx = ep.x() - sp.x()
+                dy = ep.y() - sp.y()
+                if math.hypot(dx, dy) > 1e-3:
+                    angle = math.degrees(math.atan2(dy, dx))
+                    if e_id == n_id:
+                        angle += 180.0
+                    node_item.set_branch_rotation(angle)
     def draw_highlighted_wires(self, painter: QPainter):
         """Renders highlighted wires directly along their stored routed_bundle_ids."""
         if not self.current_project or not hasattr(self.current_project, "data"):
@@ -2198,3 +2287,133 @@ class HarnessCADCanvas(QGraphicsView):
                 return self.node_items[curr.node_id]
             curr = curr.parentItem()
         return None
+    def _render_reference_pdf(self):
+        """Loads and displays the project's reference_pdf underlay behind all canvas elements."""
+        if self.underlay_item is not None:
+            if self.underlay_item.scene():
+                self.scene.removeItem(self.underlay_item)
+            self.underlay_item = None
+
+        if not self.current_project:
+            return
+
+        ref_cfg = self.current_project.data.get("reference_pdf") or {}
+        file_path = ref_cfg.get("file_path", "").strip()
+        if not file_path or not ref_cfg.get("visible", True):
+            return
+
+        if not os.path.exists(file_path):
+            return
+
+        page_index = int(ref_cfg.get("page_index", 0))
+        cache_key = (file_path, page_index)
+
+        # Rasterize PDF page at 200 DPI (cached so changing scale/opacity doesn't re-parse the PDF)
+        if self._cached_pdf_key != cache_key or self._cached_pdf_pixmap is None:
+            try:
+                doc = pymupdf.open(file_path)
+                self._cached_pdf_pages = len(doc)
+                safe_page = max(0, min(page_index, len(doc) - 1))
+                page = doc.load_page(safe_page)
+                zoom = 200.0 / 72.0  # 200 DPI crisp vector rasterization
+                pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=True)
+                img = QImage(
+                    pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGBA8888
+                ).copy()
+                doc.close()
+
+                self._cached_pdf_key = cache_key
+                self._cached_pdf_pixmap = QPixmap.fromImage(img)
+            except Exception as exc:
+                print(f"Failed to load reference PDF '{file_path}': {exc}")
+                return
+
+        item = ReferencePdfUnderlayItem(self._cached_pdf_pixmap)
+        item.setPos(float(ref_cfg.get("x", 0.0)), float(ref_cfg.get("y", 0.0)))
+        item.setScale(float(ref_cfg.get("scale", 1.0)))
+        item.setOpacity(float(ref_cfg.get("opacity", 0.5)))
+        self.scene.addItem(item)
+        self.underlay_item = item
+
+    def import_reference_pdf(self):
+        """Prompts the user to pick a PDF file and attaches it to the project as an underlay."""
+        if not self.current_project:
+            return
+
+        file_path, _ = QFileDialog.getOpenFileName(
+            self, "Select Reference PDF", "", "PDF Drawings (*.pdf)"
+        )
+        if not file_path:
+            return
+
+        self.current_project.set_reference_pdf(
+            file_path=file_path,
+            page_index=0,
+            x=0.0,
+            y=0.0,
+            scale=1.0,
+            opacity=0.5,
+            visible=True
+        )
+        self._cached_pdf_key = None
+        self._render_reference_pdf()
+
+    def configure_reference_pdf(self):
+        """Opens the settings dialog to adjust scale, offset, opacity, page, or visibility."""
+        if not self.current_project:
+            return
+
+        ref_cfg = self.current_project.data.get("reference_pdf") or {}
+        if not ref_cfg.get("file_path"):
+            self.import_reference_pdf()
+            return
+
+        dlg = ReferencePdfDialog(ref_cfg, page_count=self._cached_pdf_pages, parent=self)
+        if dlg.exec_() == QDialog.Accepted:
+            self.current_project.update_reference_pdf(**dlg.get_values())
+            self._render_reference_pdf()
+
+    def start_pdf_two_point_calibration(self):
+        """Starts 2-point reference scale calibration (click two known points on the PDF)."""
+        if not self.current_project or not self.underlay_item:
+            QMessageBox.information(self, "Reference PDF", "Load a visible Reference PDF first.")
+            return
+
+        if self.polyline_draw_mode:
+            self.set_polyline_draw_mode(False)
+
+        self._calibrating_pdf = True
+        self._calib_points.clear()
+        self.setCursor(Qt.CrossCursor)
+
+    def _finish_pdf_calibration(self, p1: QPointF, p2: QPointF):
+        """Computes new underlay scale from two clicked points and a user-entered real distance."""
+        self._calibrating_pdf = False
+        self._calib_points.clear()
+        self.unsetCursor()
+        if self._calib_preview_line and self._calib_preview_line.scene():
+            self.scene.removeItem(self._calib_preview_line)
+        self._calib_preview_line = None
+
+        measured_px = math.hypot(p2.x() - p1.x(), p2.y() - p1.y())
+        if measured_px < 1.0:
+            return
+
+        known_mm, ok = QInputDialog.getDouble(
+            self,
+            "Calibrate Reference PDF Scale",
+            f"Measured span: {measured_px:.1f} canvas units.\nEnter actual distance between these two points (mm):",
+            value=100.0,
+            min=0.1,
+            max=100000.0,
+            decimals=2
+        )
+        if not ok:
+            return
+
+        ref_cfg = self.current_project.data.get("reference_pdf", {})
+        old_scale = float(ref_cfg.get("scale", 1.0))
+        new_scale = round(old_scale * (known_mm / measured_px), 5)
+
+        self.current_project.update_reference_pdf(scale=new_scale)
+        self._render_reference_pdf()

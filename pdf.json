@@ -1,0 +1,1219 @@
+{
+  "project_id": "proj-d6732303",
+  "project_name": "New Harness Project",
+  "revision": "A",
+  "units": "MM_AWG",
+  "nodes": [
+    {
+      "node_id": "node_01",
+      "part_number": "1",
+      "ref_designator": "01",
+      "position_2d": {
+        "x": 215.1,
+        "y": 482.5
+      },
+      "pins": [
+        {
+          "cavity_id": "1",
+          "signal_name": "GND",
+          "insertion_depth_mm": 3.5
+        }
+      ],
+      "table_config": {
+        "offset_2d": {
+          "x": -121.9,
+          "y": -270.1
+        }
+      }
+    },
+    {
+      "node_id": "node_z_6C5B",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z1",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 313.0,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 313.0,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_CF21",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z2",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 402.4,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 402.4,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_C846",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z3",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 935.0,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 935.0,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_F68A",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z4",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1057.4,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1057.4,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_3427",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z5",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1452.5,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1452.5,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_3E64",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z6",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1573.1,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1573.1,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_3695",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z7",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1633.9,
+        "y": 421.7
+      },
+      "formboard_position_2d": {
+        "x": 1633.9,
+        "y": 421.7
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_F2ED",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z8",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1683.3,
+        "y": 372.3
+      },
+      "formboard_position_2d": {
+        "x": 1683.3,
+        "y": 372.3
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_CCB1",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z9",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1633.9,
+        "y": 393.4
+      },
+      "formboard_position_2d": {
+        "x": 1633.9,
+        "y": 393.4
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_20CD",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z10",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1741.8,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1741.8,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_FE8A",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z11",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1872.0,
+        "y": 352.3
+      },
+      "formboard_position_2d": {
+        "x": 1872.0,
+        "y": 352.3
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_46A7",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z12",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1908.8,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1908.8,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_6C23",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z13",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1930.7,
+        "y": 460.5
+      },
+      "formboard_position_2d": {
+        "x": 1930.7,
+        "y": 460.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_EAA5",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z14",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1954.1,
+        "y": 482.5
+      },
+      "formboard_position_2d": {
+        "x": 1954.1,
+        "y": 482.5
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_1DE0",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z15",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1644.3,
+        "y": 553.7
+      },
+      "formboard_position_2d": {
+        "x": 1644.3,
+        "y": 553.7
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_CBE6",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z16",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1955.3,
+        "y": 864.7
+      },
+      "formboard_position_2d": {
+        "x": 1955.3,
+        "y": 864.7
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_A883",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z17",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 2012.0,
+        "y": 864.7
+      },
+      "formboard_position_2d": {
+        "x": 2012.0,
+        "y": 864.7
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_19B6",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z18",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1955.3,
+        "y": 922.1
+      },
+      "formboard_position_2d": {
+        "x": 1955.3,
+        "y": 922.1
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_A305",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z19",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 1644.3,
+        "y": 660.1
+      },
+      "formboard_position_2d": {
+        "x": 1644.3,
+        "y": 660.1
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    },
+    {
+      "node_id": "node_z_64E5",
+      "part_number": "SPLICE-Z-JUNCTION",
+      "ref_designator": "Z20",
+      "is_junction": true,
+      "orientation": "front",
+      "position_2d": {
+        "x": 236.9,
+        "y": 406.4
+      },
+      "formboard_position_2d": {
+        "x": 236.9,
+        "y": 406.4
+      },
+      "pins": [],
+      "table_config": {
+        "offset_2d": {
+          "x": 50,
+          "y": -40
+        },
+        "columns": [
+          {
+            "id": "cavity_id",
+            "label": "Port",
+            "width": 35
+          },
+          {
+            "id": "side",
+            "label": "Side",
+            "width": 45
+          },
+          {
+            "id": "signal",
+            "label": "Signal",
+            "width": 70
+          },
+          {
+            "id": "wire_id",
+            "label": "Wire",
+            "width": 60
+          },
+          {
+            "id": "color",
+            "label": "Color",
+            "width": 45
+          }
+        ],
+        "visible": true
+      }
+    }
+  ],
+  "bundles": [
+    {
+      "bundle_id": "BUN-4C17",
+      "start_node_id": "node_01",
+      "end_node_id": "node_z_6C5B",
+      "length_mm": 50.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-0402",
+      "start_node_id": "node_z_6C5B",
+      "end_node_id": "node_z_CF21",
+      "length_mm": 90.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-6BEA",
+      "start_node_id": "node_z_CF21",
+      "end_node_id": "node_z_C846",
+      "length_mm": 540.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-2D01",
+      "start_node_id": "node_z_C846",
+      "end_node_id": "node_z_F68A",
+      "length_mm": 120.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-F04B",
+      "start_node_id": "node_z_F68A",
+      "end_node_id": "node_z_3427",
+      "length_mm": 400.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-8348",
+      "start_node_id": "node_z_3427",
+      "end_node_id": "node_z_3E64",
+      "length_mm": 120.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-F1D2",
+      "start_node_id": "node_z_3E64",
+      "end_node_id": "node_z_3695",
+      "length_mm": 80.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-ECFC",
+      "start_node_id": "node_z_3695",
+      "end_node_id": "node_z_F2ED",
+      "length_mm": 70.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-962E",
+      "start_node_id": "node_z_3695",
+      "end_node_id": "node_z_CCB1",
+      "length_mm": 20.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-CAF5",
+      "start_node_id": "node_z_3E64",
+      "end_node_id": "node_z_20CD",
+      "length_mm": 170.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-8230",
+      "start_node_id": "node_z_20CD",
+      "end_node_id": "node_z_FE8A",
+      "length_mm": 180.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-14A5",
+      "start_node_id": "node_z_20CD",
+      "end_node_id": "node_z_46A7",
+      "length_mm": 170.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-10BB",
+      "start_node_id": "node_z_46A7",
+      "end_node_id": "node_z_6C23",
+      "length_mm": 20.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-DB6A",
+      "start_node_id": "node_z_46A7",
+      "end_node_id": "node_z_EAA5",
+      "length_mm": 15.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-DD27",
+      "start_node_id": "node_z_3E64",
+      "end_node_id": "node_z_1DE0",
+      "length_mm": 110.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-51BD",
+      "start_node_id": "node_z_1DE0",
+      "end_node_id": "node_z_CBE6",
+      "length_mm": 450.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-408D",
+      "start_node_id": "node_z_CBE6",
+      "end_node_id": "node_z_A883",
+      "length_mm": 50.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-3EDA",
+      "start_node_id": "node_z_CBE6",
+      "end_node_id": "node_z_19B6",
+      "length_mm": 50.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-F780",
+      "start_node_id": "node_z_1DE0",
+      "end_node_id": "node_z_A305",
+      "length_mm": 120.0,
+      "coverings": [],
+      "fixtures": []
+    },
+    {
+      "bundle_id": "BUN-94A2",
+      "start_node_id": "node_z_6C5B",
+      "end_node_id": "node_z_64E5",
+      "length_mm": 100.0,
+      "coverings": [],
+      "fixtures": []
+    }
+  ],
+  "wires": [],
+  "cables": [],
+  "tolerances": [
+    {
+      "index": 0,
+      "min": 0.0,
+      "max": 100.0,
+      "upper": 3.0,
+      "lower": 3.0
+    },
+    {
+      "index": 1,
+      "min": 100.0,
+      "max": 9999.0,
+      "upper": 5.0,
+      "lower": 5.0
+    }
+  ],
+  "reference_pdf": {
+    "file_path": "C:/Users/filipi/Downloads/Grammer/444000110372...380 - 1354114/1354114 KABELBAUM LI F MSG115_neu.pdf",
+    "page_index": 1,
+    "x": 100.0,
+    "y": 100.0,
+    "scale": 0.25,
+    "opacity": 0.7,
+    "visible": true
+  }
+}
