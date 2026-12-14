@@ -463,10 +463,7 @@ class ConnectorTableGraphicsItem(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
         
         self.refresh_layout()
-    def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionHasChanged and self.scene() and self.canvas_ref:
-            self.canvas_ref.on_table_moved(self.node_id, value)
-        return super().itemChange(change, value)
+
     def refresh_layout(self):
         """Redraws table headers and maps wire endpoints/sides to rows with safe fallbacks and geometric left/right splice orientation."""
         for child in self.childItems():
