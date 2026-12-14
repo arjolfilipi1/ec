@@ -452,18 +452,21 @@ class FixtureGraphicsItem(QGraphicsItemGroup):
 class ConnectorTableGraphicsItem(QGraphicsRectItem):
     """Visual table attached to a connector or splice junction node displaying pin/wire mappings and sides."""
     
-    def __init__(self, node_id: str, node_data: dict, project_model=None):
+    def __init__(self, node_id: str, node_data: dict,canvas_ref=None, project_model=None):
         super().__init__()
         self.node_id = node_id
         self.node_data = node_data
         self.project_model = project_model
-        
+        self.canvas_ref = canvas_ref
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setFlag(QGraphicsItem.ItemIsMovable)
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
         
         self.refresh_layout()
-
+    def itemChange(self, change, value):
+        if change == QGraphicsItem.ItemPositionHasChanged and self.scene() and self.canvas_ref:
+            self.canvas_ref.on_table_moved(self.node_id, value)
+        return super().itemChange(change, value)
     def refresh_layout(self):
         """Redraws table headers and maps wire endpoints/sides to rows with safe fallbacks and geometric left/right splice orientation."""
         for child in self.childItems():
@@ -693,7 +696,66 @@ class NodeGraphicsItem(QGraphicsPathItem):
             self.label.setPos(-width / 2.0 + 5, -height / 2.0 + 5)
 
         self._current_angle = 0.0
+    def contextMenuEvent(self, event):
+        if not self.canvas_ref or not self.canvas_ref.current_project:
+            return
 
+        model = self.canvas_ref.current_project
+        node = model.get_node(self.node_id)
+        if not node:
+            return
+
+        menu = QMenu()
+        assign_dxf_act = menu.addAction("Assign DXF Symbol...")
+        clear_dxf_act = menu.addAction("Reset to Standard Box")
+        clear_dxf_act.setEnabled(bool(node.get("dxf_path")))
+        menu.addSeparator()
+        rotate_90_act = menu.addAction("Rotate +90° (Manual)")
+        auto_rot_act = menu.addAction("Auto-Orient to Bundle")
+        auto_rot_act.setCheckable(True)
+        auto_rot_act.setChecked(bool(node.get("auto_rotate", True)))
+
+        chosen = menu.exec_(event.screenPos())
+        if not chosen:
+            return
+
+        old_data = deepcopy(model.data)
+        desc = "Update Connector"
+
+        if chosen == assign_dxf_act:
+            path, _ = QFileDialog.getOpenFileName(
+                self.canvas_ref, "Select Connector DXF Symbol", "", "DXF Files (*.dxf)"
+            )
+            if not path:
+                return
+            model.set_node_dxf(self.node_id, path, dxf_scale=float(node.get("dxf_scale", 1.0)))
+            desc = f"Assign DXF to {node.get('ref_designator', self.node_id)}"
+
+        elif chosen == clear_dxf_act:
+            model.set_node_dxf(self.node_id, "", dxf_scale=1.0)
+            desc = f"Reset Symbol on {node.get('ref_designator', self.node_id)}"
+
+        elif chosen == rotate_90_act:
+            new_rot = (float(node.get("rotation", 0.0)) + 90.0) % 360.0
+            model.set_node_rotation(self.node_id, new_rot, auto_rotate=False)
+            desc = f"Rotate {node.get('ref_designator', self.node_id)}"
+
+        elif chosen == auto_rot_act:
+            model.set_node_rotation(
+                self.node_id,
+                float(node.get("rotation", 0.0)),
+                auto_rotate=auto_rot_act.isChecked(),
+            )
+            desc = f"Toggle Auto-Orient on {node.get('ref_designator', self.node_id)}"
+
+        new_data = deepcopy(model.data)
+        main_win = getattr(self.canvas_ref, "main_window", None)
+        if main_win and hasattr(main_win, "undo_stack"):
+            cmd = MergeCommand(model, old_data, new_data, self.canvas_ref.re_load_topology, description=desc)
+            main_win.undo_stack.push(cmd)
+
+        self.canvas_ref.re_load_topology()
+        event.accept()
     def shape(self) -> QPainterPath:
         """Uses the full bounding box for DXF symbols so clicking/hovering inside open DXF lines hits reliably."""
         if self.has_dxf:
@@ -1424,6 +1486,7 @@ class HarnessCADCanvas(QGraphicsView):
         self._calibrating_pdf = False
         self._calib_points = []
         self._calib_preview_line = None
+        self._dragging_table_snapshot = None
     def _get_item_anchor_pos(self, node_id: str) -> Optional[QPointF]:
         """Returns the side port position for connectors, or center position for junctions."""
         item = self.node_items.get(node_id)
@@ -1497,7 +1560,8 @@ class HarnessCADCanvas(QGraphicsView):
                         dxf_path=node.get("dxf_path",None),
                         dxf_scale=float(node.get("dxf_scale", 1.0)),
                     )
-                node_item.set_branch_rotation(node_angle)  # Align connector rotation with branch angle!
+                saved_rot = float(node.get("rotation", node_angle))
+                node_item.set_branch_rotation(saved_rot)
                 self.scene.addItem(node_item)
                 
             # Table items and positioning logic follows...
@@ -1510,7 +1574,7 @@ class HarnessCADCanvas(QGraphicsView):
                     show_table = False
 
             if show_table:
-                table_item = ConnectorTableGraphicsItem(n_id, node, project_model=current_project)
+                table_item = ConnectorTableGraphicsItem(n_id, node,canvas_ref=self, project_model=current_project)
                 offset = table_config.get("offset_2d", {"x": 50, "y": -40})
                 table_item.setPos(x + offset["x"], y + offset["y"])
                 self.scene.addItem(table_item)
@@ -1638,8 +1702,22 @@ class HarnessCADCanvas(QGraphicsView):
                 node_item.setSelected(True)
                 self.centerOn(node_item)
 
+    def _find_table_item_from_hit(self, item):
+        """Walks up the parent chain to find a ConnectorTableItem if one was clicked."""
+        curr = item
+        while curr is not None:
+            if (
+                hasattr(curr, "node_id")
+                and curr.node_id in self.table_items
+                and self.table_items[curr.node_id] is curr
+            ):
+                return curr
+            curr = curr.parentItem()
+        return None
+
     def mousePressEvent(self, event):
-        if self._calibrating_pdf:
+        # 1. PDF 2-point scale calibration takes top priority when active
+        if getattr(self, "_calibrating_pdf", False):
             if event.button() == Qt.LeftButton:
                 pt = self.mapToScene(event.pos())
                 self._calib_points.append(pt)
@@ -1659,7 +1737,8 @@ class HarnessCADCanvas(QGraphicsView):
                 self._calib_preview_line = None
             event.accept()
             return
-        # 1. Polyline branch drawing mode takes priority
+
+        # 2. Polyline branch drawing mode
         if self.polyline_draw_mode:
             if self._poly_length_editor is not None:
                 self._poly_length_editor.setFocus()
@@ -1690,7 +1769,7 @@ class HarnessCADCanvas(QGraphicsView):
                 event.accept()
                 return
 
-        # 2. Middle-button pan works anywhere on the canvas
+        # 3. Middle-button pan works anywhere on the canvas
         if event.button() == Qt.MiddleButton:
             self._panning = True
             self._pan_start_pos = event.pos()
@@ -1698,14 +1777,16 @@ class HarnessCADCanvas(QGraphicsView):
             event.accept()
             return
 
-        # 3. Right-click on empty canvas space -> handled in contextMenuEvent
+        # 4. Right-click on empty canvas space -> handled in contextMenuEvent
         item = self.itemAt(event.pos())
         if event.button() == Qt.RightButton and item is None:
             event.accept()
             return
 
-        # 4. Identify clicked node/junction BEFORE super().mousePressEvent starts dragging
+        # 5. Identify clicked node/junction or connector table BEFORE super().mousePressEvent starts dragging
         node_item = self._find_node_item_from_hit(item)
+        table_item = self._find_table_item_from_hit(item) if not node_item else None
+        self._dragging_table_snapshot = None
 
         if node_item:
             if not (event.modifiers() & Qt.ControlModifier) and not node_item.isSelected():
@@ -1716,12 +1797,18 @@ class HarnessCADCanvas(QGraphicsView):
 
             self.active_dragging_nodes = {}
             for sel in self.scene.selectedItems():
-                if hasattr(sel, "node_id"):
+                if hasattr(sel, "node_id") and sel.node_id in self.node_items:
                     center = sel.pos()
                     self.active_dragging_nodes[sel.node_id] = {"x": center.x(), "y": center.y()}
             if node_item.node_id not in self.active_dragging_nodes:
                 center = node_item.pos()
                 self.active_dragging_nodes[node_item.node_id] = {"x": center.x(), "y": center.y()}
+
+        elif table_item:
+            self.active_dragging_nodes = {}
+            if self.current_project:
+                self._dragging_table_snapshot = deepcopy(self.current_project.data)
+
         else:
             if not (event.modifiers() & Qt.ControlModifier):
                 for sel in self.scene.selectedItems():
@@ -1729,57 +1816,52 @@ class HarnessCADCanvas(QGraphicsView):
                         sel.setSelected(False)
             self.active_dragging_nodes = {}
 
-        # Left-click on empty space naturally falls through to QGraphicsView's RubberBandDrag
+        # Left-click on empty space falls through to QGraphicsView's RubberBandDrag
         super().mousePressEvent(event)
 
-    def mouseMoveEvent(self, event):
-        scene_pt = self.mapToScene(event.pos())
-        self.cursorMoved.emit(scene_pt.x(), scene_pt.y())
-        if self._calibrating_pdf and len(self._calib_points) == 1 and self._calib_preview_line:
-            p1 = self._calib_points[0]
-            p2 = self.mapToScene(event.pos())
-            self._calib_preview_line.setLine(p1.x(), p1.y(), p2.x(), p2.y())
-            event.accept()
-            return
-        # 1. Polyline rubber-band preview & hover highlight
-        if self.polyline_draw_mode:
-            
-            if self._poly_length_editor is None:
-                scene_pos = self.mapToScene(event.pos())
-                anchor = self._poly_points[-1]["pos"] if self._poly_points else None
-                target = self._resolve_polyline_target(scene_pos, anchor)
-                self._update_polyline_visuals(target)
-
-                # Highlight hovered connector / junction
-                hovered_node_id = target["target_id"] if target.get("target_type") == "node" else None
-                for n_id, n_item in self.node_items.items():
-                    if hasattr(n_item, "set_hovered"):
-                        n_item.set_hovered(n_id == hovered_node_id)
-                    elif hasattr(n_item, "hover_pen") and hasattr(n_item, "default_pen"):
-                        is_hov = (n_id == hovered_node_id)
-                        n_item.setPen(n_item.hover_pen if is_hov else n_item.default_pen)
-                        n_item.setBrush(n_item.hover_brush if is_hov else n_item.default_brush)
-
-                # Highlight hovered bundle when snapped for a mid-bundle T-junction split
-                hovered_bundle_id = target["target_id"] if target.get("target_type") == "bundle" else None
-                for b_id, b_item in self.bundle_items.items():
-                    if hasattr(b_item, "set_hovered"):
-                        b_item.set_hovered(b_id == hovered_bundle_id)
+    def mouseReleaseEvent(self, event):
+        # 1. End middle-button canvas panning
+        if event.button() == Qt.MiddleButton and self._panning:
+            self._panning = False
+            self.unsetCursor()
             event.accept()
             return
 
-        # 2. Middle-button canvas panning
-        if self._panning:
-            delta = event.pos() - self._pan_start_pos
-            self._pan_start_pos = event.pos()
+        super().mouseReleaseEvent(event)
 
-            self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - delta.x())
-            self.verticalScrollBar().setValue(self.verticalScrollBar().value() - delta.y())
+        # 2. Commit dragged node/junction positions
+        if getattr(self, "active_dragging_nodes", None):
+            moved_data = {}
+            for node_id, old_pos in self.active_dragging_nodes.items():
+                item = self.node_items.get(node_id)
+                if item:
+                    center = item.pos()
+                    new_pos = {"x": round(center.x(), 1), "y": round(center.y(), 1)}
 
-            event.accept()
-            return
+                    if round(old_pos["x"], 1) != new_pos["x"] or round(old_pos["y"], 1) != new_pos["y"]:
+                        moved_data[node_id] = new_pos
 
-        super().mouseMoveEvent(event)
+            self.active_dragging_nodes = {}
+
+            if moved_data:
+                self.nodesMoved.emit(moved_data)
+
+        # 3. Commit dragged connector pinout table offset to undo_stack
+        if getattr(self, "_dragging_table_snapshot", None) and self.current_project:
+            old_data = self._dragging_table_snapshot
+            self._dragging_table_snapshot = None
+            new_data = deepcopy(self.current_project.data)
+            if old_data != new_data:
+                main_win = getattr(self, "main_window", None)
+                if main_win and hasattr(main_win, "undo_stack"):
+                    cmd = MergeCommand(
+                        self.current_project,
+                        old_data,
+                        new_data,
+                        self.re_load_topology,
+                        description="Move Connector Table",
+                    )
+                    main_win.undo_stack.push(cmd)
 
     def mouseReleaseEvent(self, event):
         # 1. End middle-button canvas panning
@@ -1851,7 +1933,7 @@ class HarnessCADCanvas(QGraphicsView):
 
         event.accept()
     def _update_connector_rotations(self):
-        """Live-updates every connector's wire-entry orientation toward its attached bundle."""
+        """Updates and persists each connector's orientation toward its attached bundle (unless locked)."""
         if not self.current_project:
             return
 
@@ -1865,11 +1947,16 @@ class HarnessCADCanvas(QGraphicsView):
             if not node_item or not hasattr(node_item, "set_branch_rotation"):
                 continue
 
+            if not node.get("auto_rotate", True):
+                node_item.set_branch_rotation(float(node.get("rotation", 0.0)))
+                continue
+
             connected = [
                 b for b in bundles
                 if b.get("start_node_id") == n_id or b.get("end_node_id") == n_id
             ]
             if not connected:
+                node_item.set_branch_rotation(float(node.get("rotation", 0.0)))
                 continue
 
             b = connected[0]
@@ -1878,7 +1965,6 @@ class HarnessCADCanvas(QGraphicsView):
             s_item = self.node_items.get(s_id)
             e_item = self.node_items.get(e_id)
             if s_item and e_item:
-                # Use pos() directly (exact item center) rather than rotated sceneBoundingRect()
                 sp = s_item.pos()
                 ep = e_item.pos()
                 dx = ep.x() - sp.x()
@@ -1887,6 +1973,8 @@ class HarnessCADCanvas(QGraphicsView):
                     angle = math.degrees(math.atan2(dy, dx))
                     if e_id == n_id:
                         angle += 180.0
+                    angle = round(angle % 360.0, 2)
+                    node["rotation"] = angle
                     node_item.set_branch_rotation(angle)
     def draw_highlighted_wires(self, painter: QPainter):
         """Renders highlighted wires directly along their stored routed_bundle_ids."""
@@ -2657,3 +2745,14 @@ class HarnessCADCanvas(QGraphicsView):
 
         self.current_project.update_reference_pdf(scale=new_scale)
         self._render_reference_pdf()
+    def on_table_moved(self, node_id: str, new_table_pos: QPointF):
+        """Syncs dragged pinout table offset relative to its parent connector into HarnessProjectModel."""
+        if not self.current_project or getattr(self, "_updating_geometries", False):
+            return
+        node_item = self.node_items.get(node_id)
+        if not node_item:
+            return
+        node_center = node_item.pos()
+        dx = new_table_pos.x() - node_center.x()
+        dy = new_table_pos.y() - node_center.y()
+        self.current_project.set_node_table_offset(node_id, dx, dy)

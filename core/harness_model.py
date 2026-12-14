@@ -48,66 +48,71 @@ class HarnessProjectModel:
         ref_designator: str,
         x: float,
         y: float,
-        fb_x: Optional[float] = None,
-        fb_y: Optional[float] = None,
+        fb_x: float = 0.0,
+        fb_y: float = 0.0,
         pins: Optional[List[dict]] = None,
-        table_config: Optional[dict] = None,
         is_junction: bool = False,
-        orientation: str = "front"
-        ) -> dict:
-        """Adds a physical node with explicit is_junction designation and mounting orientation."""
-        norm_orientation = orientation.lower().strip() if orientation else "front"
-        if norm_orientation not in self.VALID_ORIENTATIONS:
-            raise ValueError(
-                f"Invalid orientation '{orientation}'. Must be one of {self.VALID_ORIENTATIONS}."
-            )
-
-        default_columns = table_config.get("columns", []) if table_config else []
-        if not default_columns:
-            if is_junction:
-                default_columns = [
-                    {"id": "cavity_id", "label": "Port", "width": 35},
-                    {"id": "side", "label": "Side", "width": 45},
-                    {"id": "signal", "label": "Signal", "width": 70},
-                    {"id": "wire_id", "label": "Wire", "width": 60},
-                    {"id": "color", "label": "Color", "width": 45}
-                ]
-            else:
-                default_columns = [
-                    {"id": "cavity", "label": "Cav", "width": 35},
-                    {"id": "pin", "label": "Pin", "width": 35},
-                    {"id": "signal", "label": "Signal", "width": 70},
-                    {"id": "wire_id", "label": "Wire", "width": 60},
-                    {"id": "color", "label": "Color", "width": 45}
-                ]
-
-        default_offset = (
-            table_config.get("offset_2d", {"x": 50, "y": -40})
-            if table_config
-            else {"x": 50, "y": -40}
-        )
-        is_visible = table_config.get("visible", True) if table_config else True
-
+        dxf_path: str = "",
+        dxf_scale: float = 1.0,
+        rotation: float = 0.0,
+        auto_rotate: bool = True,
+        table_offset_x: float = 50.0,
+        table_offset_y: float = -40.0,
+    ) -> dict:
+        """Adds a connector or splice junction node with persistent symbol, rotation, and table layout fields."""
         node = {
             "node_id": node_id,
             "part_number": part_number,
             "ref_designator": ref_designator,
-            "is_junction": is_junction,
-            "orientation": norm_orientation,
-            "position_2d": {"x": x, "y": y},
-            "formboard_position_2d": {
-                "x": fb_x if fb_x is not None else x,
-                "y": fb_y if fb_y is not None else y
-            },
-            "pins": pins or [],
+            "is_junction": bool(is_junction),
+            "pos_2d": {"x": float(x), "y": float(y)},
+            "pos_fb": {"x": float(fb_x), "y": float(fb_y)},
+            "dxf_path": str(dxf_path or ""),
+            "dxf_scale": float(dxf_scale),
+            "rotation": float(rotation),
+            "auto_rotate": bool(auto_rotate),
             "table_config": {
-                "offset_2d": default_offset,
-                "columns": default_columns,
-                "visible": is_visible
-            }
+                "visible": not bool(is_junction),
+                "offset_2d": {"x": float(table_offset_x), "y": float(table_offset_y)},
+            },
+            "pins": pins if pins is not None else [],
         }
-        self.data["nodes"].append(node)
+        self.data.setdefault("nodes", []).append(node)
         return node
+
+    def get_node(self, node_id: str) -> Optional[dict]:
+        for node in self.data.get("nodes", []):
+            if node.get("node_id") == node_id:
+                return node
+        return None
+
+    def set_node_dxf(self, node_id: str, dxf_path: str, dxf_scale: float = 1.0) -> bool:
+        """Sets or clears the DXF symbol path and scale multiplier on a connector node."""
+        node = self.get_node(node_id)
+        if not node or node.get("is_junction", False):
+            return False
+        node["dxf_path"] = str(dxf_path or "")
+        node["dxf_scale"] = float(dxf_scale)
+        return True
+
+    def set_node_rotation(self, node_id: str, rotation: float, auto_rotate: Optional[bool] = None) -> bool:
+        """Persists a connector's rotation angle (and optionally toggles auto-orientation to bundle)."""
+        node = self.get_node(node_id)
+        if not node or node.get("is_junction", False):
+            return False
+        node["rotation"] = round(float(rotation) % 360.0, 2)
+        if auto_rotate is not None:
+            node["auto_rotate"] = bool(auto_rotate)
+        return True
+
+    def set_node_table_offset(self, node_id: str, offset_x: float, offset_y: float) -> bool:
+        """Persists a connector pinout table's 2D offset relative to its parent connector."""
+        node = self.get_node(node_id)
+        if not node:
+            return False
+        cfg = node.setdefault("table_config", {"visible": True, "offset_2d": {"x": 50.0, "y": -40.0}})
+        cfg["offset_2d"] = {"x": round(float(offset_x), 1), "y": round(float(offset_y), 1)}
+        return True
 
     def update_node_position(self, node_id: str, x: float, y: float, is_formboard: bool = False):
         """Updates either the drawing position or the 1:1 formboard position of a node."""
