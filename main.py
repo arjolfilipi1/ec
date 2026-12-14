@@ -18,6 +18,8 @@ from ui.bundle_dialog import BundlePropertiesDialog
 from ui.cad_canvas import HarnessCADCanvas
 from commands.harness_commands import AddNodeCommand, RemoveNodeCommand,AddWireCommand,RemoveWireCommand,MoveNodeCommand,BreakBundleCommand
 from ui.wires_tab import WiresTabWidget
+from ui.cad_toolbar import CadDraftingToolbar
+
 class HarnessEditorWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -33,6 +35,8 @@ class HarnessEditorWindow(QMainWindow):
 
         # Initialize UI Layout & Menus
         self._init_ui()
+        self.cad_toolbar = CadDraftingToolbar(self.cad_canvas, self)
+        self.addToolBar(Qt.BottomToolBarArea, self.cad_toolbar)
         self._create_menus()
 
         # Populate Views
@@ -90,7 +94,8 @@ class HarnessEditorWindow(QMainWindow):
                 {
                     "node_id": "node_ecu", 
                     "part_number": "CONN-ECU-48P", 
-                    "ref_designator": "X1", 
+                    "ref_designator": "X1",
+                    "dxf_path":"1-967626-1-g-3d_front.dxf",
                     "position_2d": {"x": 41.0, "y": -222.0}, 
                     "pins": [{"cavity_id": "1", "signal_name": "CAN_H", "insertion_depth_mm": 4.5}, {"cavity_id": "2", "signal_name": "CAN_L", "insertion_depth_mm": 4.5}]
                 }, 
@@ -318,18 +323,12 @@ class HarnessEditorWindow(QMainWindow):
         diamter_action.triggered.connect(self.open_branch_analysis)
         #canvas options
         canvas_menu = menubar.addMenu("&Canvas")
-        toggle_canvas_grid_action = canvas_menu.addAction("Show/Hide grid")
-        toggle_canvas_grid_action.triggered.connect(self.toggle_canvas_grid)
-        toggle_angle_snap_action = canvas_menu.addAction("Angle snap")
-        toggle_angle_snap_action.triggered.connect(self.toggle_angle_snap)
-        toggle_draw_mode_action = canvas_menu.addAction("Draw mode")
-        toggle_draw_mode_action.triggered.connect(self.toggle_draw_mode)
-    def toggle_draw_mode(self):
-        self.cad_canvas.set_polyline_draw_mode(not self.cad_canvas.polyline_draw_mode)
-    def toggle_canvas_grid(self):
-        self.cad_canvas.toggle_grid()
-    def toggle_angle_snap(self):
-        self.cad_canvas.toggle_angle_snap()
+        canvas_menu.addAction(self.cad_toolbar.grid_action)
+        canvas_menu.addAction(self.cad_toolbar.ortho_snap_action)
+        canvas_menu.addAction(self.cad_toolbar.angle_snap_action)
+        canvas_menu.addSeparator()
+        canvas_menu.addAction(self.cad_toolbar.draw_mode_action)
+    
     def _init_toolbar(self):
         """Optional: Adds quick-access buttons to a main window toolbar."""
         toolbar = self.addToolBar("Main Toolbar")

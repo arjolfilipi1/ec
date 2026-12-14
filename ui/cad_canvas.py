@@ -3,7 +3,7 @@ from PyQt5.QtWidgets import (QGraphicsView, QGraphicsScene, QGraphicsRectItem, Q
                                  QMenu, QInputDialog, QMessageBox,QDialog,QFormLayout, QComboBox, QDoubleSpinBox, 
                                  QCheckBox, QDialogButtonBox,QGraphicsPolygonItem,QGraphicsPathItem,QApplication,
                                  QGraphicsPixmapItem , QFileDialog)
-from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint
+from PyQt5.QtCore import Qt, QPointF, pyqtSignal,QPoint,QRectF
 from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter,QPixmap,QTransform,QPolygonF,QPainterPath,QImage
 from core.harness_model import HarnessProjectModel
 import math
@@ -16,6 +16,108 @@ from ui.bundle_dialog import BundlePropertiesDialog
 import uuid
 from typing import Optional
 from ui.canvas_dialogs import ReferencePdfDialog
+
+_DXF_PATH_CACHE = {}  # { (file_path, scale): QPainterPath }
+import ezdxf
+
+def load_dxf_symbol_path(
+    dxf_path: str,
+    target_height: Optional[float] = None,
+    dxf_scale: float = 1.0,
+) -> Optional[QPainterPath]:
+    """Parses a 2D DXF file into a QPainterPath anchored at (0,0) and scaled to target_height."""
+    if not dxf_path or not os.path.exists(dxf_path):
+        return None
+
+    cache_key = (
+        os.path.abspath(dxf_path),
+        round(float(target_height), 3) if target_height is not None else None,
+        float(dxf_scale),
+    )
+    if cache_key in _DXF_PATH_CACHE:
+        return _DXF_PATH_CACHE[cache_key]
+
+    try:
+        doc = ezdxf.readfile(dxf_path)
+        msp = doc.modelspace()
+    except Exception as exc:
+        print(f"Failed to load DXF '{dxf_path}': {exc}")
+        return None
+
+    path = QPainterPath()
+
+    def to_qt(x: float, y: float) -> QPointF:
+        # DXF +Y is up; Qt scene +Y is down
+        return QPointF(x, -y)
+
+    def add_entity(e):
+        etype = e.dxftype()
+        if etype == "LINE":
+            p1 = to_qt(e.dxf.start.x, e.dxf.start.y)
+            p2 = to_qt(e.dxf.end.x, e.dxf.end.y)
+            path.moveTo(p1)
+            path.lineTo(p2)
+
+        elif etype in ("LWPOLYLINE", "POLYLINE"):
+            pts = list(e.flattening(distance=0.25)) if hasattr(e, "flattening") else []
+            if not pts and etype == "LWPOLYLINE":
+                pts = [(p[0], p[1]) for p in e.get_points("xy")]
+            if pts:
+                path.moveTo(to_qt(pts[0][0], pts[0][1]))
+                for pt in pts[1:]:
+                    path.lineTo(to_qt(pt[0], pt[1]))
+                if getattr(e, "closed", False) or getattr(e, "is_closed", False):
+                    path.closeSubpath()
+
+        elif etype == "CIRCLE":
+            cx, cy = e.dxf.center.x, e.dxf.center.y
+            r = float(e.dxf.radius)
+            path.addEllipse(to_qt(cx, cy), r, r)
+
+        elif etype == "ARC":
+            cx, cy = e.dxf.center.x, e.dxf.center.y
+            r = float(e.dxf.radius)
+            center = to_qt(cx, cy)
+            rect = QRectF(center.x() - r, center.y() - r, 2 * r, 2 * r)
+            start_deg = float(e.dxf.start_angle)
+            end_deg = float(e.dxf.end_angle)
+            sweep_deg = (end_deg - start_deg) % 360.0
+            if sweep_deg == 0.0 and end_deg != start_deg:
+                sweep_deg = 360.0
+            path.arcMoveTo(rect, start_deg)
+            path.arcTo(rect, start_deg, sweep_deg)
+
+        elif etype in ("ELLIPSE", "SPLINE"):
+            pts = list(e.flattening(distance=0.25))
+            if pts:
+                path.moveTo(to_qt(pts[0][0], pts[0][1]))
+                for pt in pts[1:]:
+                    path.lineTo(to_qt(pt[0], pt[1]))
+
+        elif etype == "INSERT":
+            for sub_e in e.virtual_entities():
+                add_entity(sub_e)
+
+    for entity in msp:
+        add_entity(entity)
+
+    # Normalize height to target_height (keeping (0, 0) fixed at the wire-entry origin)
+    raw_bounds = path.boundingRect()
+    raw_h = raw_bounds.height()
+    if raw_h > 1e-6:
+        if target_height is not None and target_height > 0:
+            scale_factor = (float(target_height) / raw_h) * float(dxf_scale)
+        else:
+            scale_factor = float(dxf_scale)
+
+        if abs(scale_factor - 1.0) > 1e-6:
+            transform = QTransform()
+            transform.scale(scale_factor, scale_factor)
+            path = transform.map(path)
+
+    _DXF_PATH_CACHE[cache_key] = path
+    return path
+
 class ReferencePdfUnderlayItem(QGraphicsPixmapItem):
     """Non-interactive AutoCAD-style PDF underlay rendered behind all harness elements."""
 
@@ -522,45 +624,133 @@ class ConnectorTableGraphicsItem(QGraphicsRectItem):
                 
                 if hasattr(canvas, "tableMoved"):
                     canvas.tableMoved.emit(self.node_id, {"x": round(rel_x, 1), "y": round(rel_y, 1)})
-class NodeGraphicsItem(QGraphicsRectItem):
-    """Custom interactive rectangle representing a physical connector node."""
-    def __init__(self, node_id, x, y, width, height, label_text, canvas_ref):
-        # Define local rect centered at (0,0)
-        super().__init__(-width/2, -height/2, width, height)
+class NodeGraphicsItem(QGraphicsPathItem):
+    """Interactive connector node: renders a DXF symbol (anchored at 0,0) if provided, else a standard box."""
+
+    def __init__(
+        self,
+        node_id,
+        x,
+        y,
+        width,
+        height,
+        label_text,
+        canvas_ref,
+        dxf_path: Optional[str] = None,
+        dxf_scale: float = 1.0,
+    ):
+        super().__init__()
         self.node_id = node_id
         self.width = width
         self.height = height
         self.canvas_ref = canvas_ref
-        
+        self._is_hovered = False
+
         self.setFlag(QGraphicsItem.ItemIsMovable)
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
-        # Position item in scene coordinates
+
         self.setPos(x, y)
+
         self.default_pen = QPen(QColor(52, 73, 94), 2)
+        self.default_pen.setCosmetic(True)  # Keeps line weight crisp regardless of DXF scale/zoom
         self.hover_pen = QPen(QColor(41, 128, 185), 3)
+        self.hover_pen.setCosmetic(True)
+        self.selected_pen = QPen(QColor(21, 101, 192), 3)
+        self.selected_pen.setCosmetic(True)
+
         self.default_brush = QBrush(QColor(255, 255, 255))
         self.hover_brush = QBrush(QColor(235, 245, 251))
-        self.setBrush(QBrush(QColor(255, 255, 255)))
-        self.setPen(QPen(QColor(52, 73, 94), 2))
-        
+
+        dxf_symbol = (
+            load_dxf_symbol_path(dxf_path, target_height=height, dxf_scale=dxf_scale)
+            if dxf_path
+            else None
+        )
+        self.has_dxf = dxf_symbol is not None and not dxf_symbol.isEmpty()
+
+        if self.has_dxf:
+            self.setPath(dxf_symbol)
+            # DXF outlines are open/multi-stroke drawings; don't flood-fill complex paths
+            self.setBrush(QBrush(Qt.NoBrush))
+        else:
+            box_path = QPainterPath()
+            box_path.addRect(-width / 2.0, -height / 2.0, width, height)
+            self.setPath(box_path)
+            self.setBrush(self.default_brush)
+
+        self.setPen(self.default_pen)
+
+        # Position label cleanly relative to the symbol's bounding box
+        bounds = self.path().boundingRect()
         self.label = QGraphicsTextItem(label_text, self)
         self.label.setDefaultTextColor(QColor(41, 128, 185))
         self.label.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        self.label.setPos(-width/2 + 5, -height/2 + 5)
+        if self.has_dxf:
+            self.label.setPos(bounds.center().x() - 18, bounds.top() - 20)
+        else:
+            self.label.setPos(-width / 2.0 + 5, -height / 2.0 + 5)
+
         self._current_angle = 0.0
-    def hoverEnterEvent(self, event):
-        self.setPen(self.hover_pen)
-        self.setBrush(self.hover_brush)
-        super().hoverEnterEvent(event)
-    def hoverLeaveEvent(self, event):
-        self.setPen(self.default_pen)
-        self.setBrush(self.default_brush)
-        super().hoverLeaveEvent(event)
+
+    def shape(self) -> QPainterPath:
+        """Uses the full bounding box for DXF symbols so clicking/hovering inside open DXF lines hits reliably."""
+        if self.has_dxf:
+            hit_path = QPainterPath()
+            hit_path.addRect(self.path().boundingRect().adjusted(-4, -4, 4, 4))
+            return hit_path
+        return super().shape()
+
     def get_bundle_anchor_pos(self) -> QPointF:
-        """Returns the scene position on the wire-entry side edge of the connector."""
+        """Returns the scene position where bundles attach: (0,0) for DXF symbols, right edge for default box."""
+        if self.has_dxf:
+            return self.mapToScene(QPointF(0.0, 0.0))
         return self.mapToScene(QPointF(self.width / 2.0, 0.0))
+
+    def set_hovered(self, hovered: bool):
+        self._is_hovered = bool(hovered)
+        self._refresh_style()
+
+    def _refresh_style(self):
+        if self.isSelected():
+            self.setPen(self.selected_pen)
+            if not self.has_dxf:
+                self.setBrush(self.hover_brush)
+        elif self._is_hovered:
+            self.setPen(self.hover_pen)
+            if not self.has_dxf:
+                self.setBrush(self.hover_brush)
+        else:
+            self.setPen(self.default_pen)
+            if not self.has_dxf:
+                self.setBrush(self.default_brush)
+
+    def hoverEnterEvent(self, event):
+        self.set_hovered(True)
+        super().hoverEnterEvent(event)
+
+    def hoverLeaveEvent(self, event):
+        self.set_hovered(False)
+        super().hoverLeaveEvent(event)
+
+    def paint(self, painter, option, widget=None):
+        # Suppress Qt's default dashed selection marquee; draw our own clean highlight
+        is_sel = bool(option.state & QStyle.State_Selected)
+        option.state &= ~QStyle.State_Selected
+
+        if self.has_dxf and (is_sel or self._is_hovered):
+            glow_color = QColor(41, 128, 185, 45) if is_sel else QColor(93, 173, 226, 30)
+            painter.save()
+            painter.setPen(QPen(QColor(41, 128, 185, 140), 1, Qt.DashLine))
+            painter.setBrush(QBrush(glow_color))
+            painter.drawRect(self.path().boundingRect().adjusted(-3, -3, 3, 3))
+            painter.restore()
+
+        self.setPen(
+            self.selected_pen if is_sel else (self.hover_pen if self._is_hovered else self.default_pen)
+        )
+        super().paint(painter, option, widget)
 
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.scene() and self.canvas_ref:
@@ -574,20 +764,16 @@ class NodeGraphicsItem(QGraphicsRectItem):
         return super().itemChange(change, value)
 
     def set_branch_rotation(self, angle: float):
-        """Sets the full rotation for the connector body, while capping the label rotation to +/- 90 degrees."""
-        self._current_angle = angle
-        super().setRotation(angle)
-        
-        normalized_angle = angle % 360
+        """Rotates the connector around (0,0) while keeping the label readable within +/- 90 degrees."""
+        effective_angle = (angle - 90.0) if self.has_dxf else angle
+        self._current_angle = effective_angle
+        super().setRotation(effective_angle)
+
+        normalized_angle = effective_angle % 360
         if normalized_angle < 0:
             normalized_angle += 360
-            
-        label_correction = 0.0
-        if 90 < normalized_angle <= 270:
-            label_correction = 180.0
-        elif 270 < normalized_angle < 360:
-            label_correction = 0.0
-            
+
+        label_correction = 180.0 if (90 < normalized_angle <= 270) else 0.0
         self.label.setRotation(label_correction)
 
 class JunctionGraphicsItem(QGraphicsEllipseItem):
@@ -602,17 +788,17 @@ class JunctionGraphicsItem(QGraphicsEllipseItem):
         self.setFlag(QGraphicsItem.ItemIsSelectable)
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges)
         self.setAcceptHoverEvents(True)
+        
         self.setPos(x, y)
+        
+        self.default_pen = QPen(QColor(211, 84, 0), 2)
         self.hover_pen = QPen(QColor(230, 126, 34), 3)
+        self.highlight_pen = QPen(QColor(46, 204, 113), 3, Qt.SolidLine)
         
         self.default_brush = QBrush(QColor(253, 227, 167))
         self.hover_brush = QBrush(QColor(254, 240, 205))
-        # Default styling: Soft amber fill with burnt orange border
-        self.default_pen = QPen(QColor(211, 84, 0), 2)
-        # Highlight styling: Green outline indicating a valid merge target
-        self.highlight_pen = QPen(QColor(46, 204, 113), 3, Qt.SolidLine)
+        
         self.setBrush(self.default_brush)
-        self.setBrush(QBrush(QColor(253, 227, 167)))
         self.setPen(self.default_pen)
         
         self.label = QGraphicsTextItem(label_text, self)
@@ -620,20 +806,22 @@ class JunctionGraphicsItem(QGraphicsEllipseItem):
         self.label.setFont(QFont("Segoe UI", 8, QFont.Bold))
         self.label.setPos(-diameter / 2, diameter / 2 + 2)
 
-        # Active merge targets tracked during drag
         self.target_node_id = None
         self.target_bundle_id = None
         self.proj_point = None
+
+    def set_hovered(self, hovered: bool):
+        if self.target_node_id or self.target_bundle_id:
+            return
+        self.setPen(self.hover_pen if hovered else self.default_pen)
+        self.setBrush(self.hover_brush if hovered else self.default_brush)
+
     def hoverEnterEvent(self, event):
-        if not (self.target_node_id or self.target_bundle_id):
-            self.setPen(self.hover_pen)
-            self.setBrush(self.hover_brush)
+        self.set_hovered(True)
         super().hoverEnterEvent(event)
 
     def hoverLeaveEvent(self, event):
-        if not (self.target_node_id or self.target_bundle_id):
-            self.setPen(self.default_pen)
-            self.setBrush(self.default_brush)
+        self.set_hovered(False)
         super().hoverLeaveEvent(event)
     def itemChange(self, change, value):
         if change == QGraphicsItem.ItemPositionChange and self.scene():
@@ -764,8 +952,10 @@ class BundleGraphicsItem(QGraphicsLineItem):
         self.canvas_ref = canvas_ref
         self.editor = None
         self.fixture_items = []
+        self._is_hovered = False
 
         self.setFlag(QGraphicsItem.ItemIsSelectable)
+        self.setAcceptHoverEvents(True)
         self.setLine(start_pos.x(), start_pos.y(), end_pos.x(), end_pos.y())
 
         dx = end_pos.x() - start_pos.x()
@@ -785,6 +975,19 @@ class BundleGraphicsItem(QGraphicsLineItem):
         self._rebuild_fixtures()
         self.update_endpoints(start_pos, end_pos)
         self.setAcceptedMouseButtons(Qt.LeftButton | Qt.RightButton)
+    def set_hovered(self, hovered: bool):
+        hovered = bool(hovered)
+        if self._is_hovered != hovered:
+            self._is_hovered = hovered
+            self.update()
+
+    def hoverEnterEvent(self, event):
+        self.set_hovered(True)
+        super().hoverEnterEvent(event)
+
+    def hoverLeaveEvent(self, event):
+        self.set_hovered(False)
+        super().hoverLeaveEvent(event)
     def _rebuild_fixtures(self):
         """Creates FixtureGraphicsItem children for all fixtures stored on this bundle."""
         for f_item in self.fixture_items:
@@ -979,7 +1182,7 @@ class BundleGraphicsItem(QGraphicsLineItem):
         self.update()
 
     def paint(self, painter, option, widget=None):
-        """Draws selection glow, base uncoated bundle, and partial covering intervals [start_ratio, end_ratio]."""
+        """Draws selection/hover glow, base uncoated bundle, and partial covering intervals [start_ratio, end_ratio]."""
         option.state &= ~QStyle.State_Selected
         line = self.line()
         p1, p2 = line.p1(), line.p2()
@@ -987,10 +1190,14 @@ class BundleGraphicsItem(QGraphicsLineItem):
         dy = p2.y() - p1.y()
         self.angle_deg = math.degrees(math.atan2(dy, dx))
 
-        # 1. Selection glow underneath everything
+        # 1. Selection or hover glow underneath everything
         if self.isSelected():
             highlight_pen = QPen(QColor(41, 128, 185), 18, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             painter.setPen(highlight_pen)
+            painter.drawLine(line)
+        elif self._is_hovered:
+            hover_pen = QPen(QColor(93, 173, 226, 150), 16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            painter.setPen(hover_pen)
             painter.drawLine(line)
 
         # 2. Full-length base core bundle
@@ -1162,6 +1369,8 @@ class HarnessCADCanvas(QGraphicsView):
     orthoSnapToggled = pyqtSignal(bool)
     branchChainCompleted = pyqtSignal(list)
     addConnectorRequested = pyqtSignal(float, float)
+    cursorMoved = pyqtSignal(float, float)   # scene_x, scene_y
+    zoomChanged = pyqtSignal(float)          # zoom percentage (e.g., 100.0)
     def __init__(self, parent=None):
         super().__init__(parent)
         self.scene = QGraphicsScene(self)
@@ -1277,7 +1486,17 @@ class HarnessCADCanvas(QGraphicsView):
                 node_item = JunctionGraphicsItem(n_id, x, y, 45, label_str, self)
                 self.scene.addItem(node_item)
             else:
-                node_item = NodeGraphicsItem(n_id, x, y, 90, 60, label_str, self)
+                node_item = NodeGraphicsItem(
+                        node_id=n_id,
+                        x=pos["x"],
+                        y=pos["y"],
+                        width=90,
+                        height=60,
+                        label_text=label_str,
+                        canvas_ref=self,
+                        dxf_path=node.get("dxf_path",None),
+                        dxf_scale=float(node.get("dxf_scale", 1.0)),
+                    )
                 node_item.set_branch_rotation(node_angle)  # Align connector rotation with branch angle!
                 self.scene.addItem(node_item)
                 
@@ -1514,6 +1733,8 @@ class HarnessCADCanvas(QGraphicsView):
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
+        scene_pt = self.mapToScene(event.pos())
+        self.cursorMoved.emit(scene_pt.x(), scene_pt.y())
         if self._calibrating_pdf and len(self._calib_points) == 1 and self._calib_preview_line:
             p1 = self._calib_points[0]
             p2 = self.mapToScene(event.pos())
@@ -1522,21 +1743,28 @@ class HarnessCADCanvas(QGraphicsView):
             return
         # 1. Polyline rubber-band preview & hover highlight
         if self.polyline_draw_mode:
+            
             if self._poly_length_editor is None:
                 scene_pos = self.mapToScene(event.pos())
                 anchor = self._poly_points[-1]["pos"] if self._poly_points else None
                 target = self._resolve_polyline_target(scene_pos, anchor)
                 self._update_polyline_visuals(target)
 
-                hovered_id = target["target_id"] if target.get("target_type") == "node" else None
+                # Highlight hovered connector / junction
+                hovered_node_id = target["target_id"] if target.get("target_type") == "node" else None
                 for n_id, n_item in self.node_items.items():
-                    if hasattr(n_item, "hover_pen") and hasattr(n_item, "default_pen"):
-                        if n_id == hovered_id:
-                            n_item.setPen(n_item.hover_pen)
-                            n_item.setBrush(n_item.hover_brush)
-                        else:
-                            n_item.setPen(n_item.default_pen)
-                            n_item.setBrush(n_item.default_brush)
+                    if hasattr(n_item, "set_hovered"):
+                        n_item.set_hovered(n_id == hovered_node_id)
+                    elif hasattr(n_item, "hover_pen") and hasattr(n_item, "default_pen"):
+                        is_hov = (n_id == hovered_node_id)
+                        n_item.setPen(n_item.hover_pen if is_hov else n_item.default_pen)
+                        n_item.setBrush(n_item.hover_brush if is_hov else n_item.default_brush)
+
+                # Highlight hovered bundle when snapped for a mid-bundle T-junction split
+                hovered_bundle_id = target["target_id"] if target.get("target_type") == "bundle" else None
+                for b_id, b_item in self.bundle_items.items():
+                    if hasattr(b_item, "set_hovered"):
+                        b_item.set_hovered(b_id == hovered_bundle_id)
             event.accept()
             return
 
@@ -1780,7 +2008,10 @@ class HarnessCADCanvas(QGraphicsView):
             self.scale(zoom_in_factor, zoom_in_factor)
         else:
             self.scale(zoom_out_factor, zoom_out_factor)
-            
+        self.zoomChanged.emit(self.transform().m11() * 100.0)
+    def reset_zoom(self):
+        self.resetTransform()
+        self.zoomChanged.emit(100.0)
     def drawBackground(self, painter: QPainter, rect):
         """Draws a subtle CAD engineering grid with minor (20px) and major (100px) lines."""
         super().drawBackground(painter, rect)
@@ -1928,7 +2159,16 @@ class HarnessCADCanvas(QGraphicsView):
                 if item.scene():
                     item.scene().removeItem(item)
                 setattr(self, attr, None)
+        for n_item in self.node_items.values():
+            if hasattr(n_item, "set_hovered"):
+                n_item.set_hovered(False)
+            elif hasattr(n_item, "default_pen"):
+                n_item.setPen(n_item.default_pen)
+                n_item.setBrush(n_item.default_brush)
 
+        for b_item in self.bundle_items.values():
+            if hasattr(b_item, "set_hovered"):
+                b_item.set_hovered(False)
         self._poly_points.clear()
         self._poly_segments.clear()
         self._pending_vertex = None
