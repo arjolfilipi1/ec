@@ -65,8 +65,8 @@ class HarnessProjectModel:
             "part_number": part_number,
             "ref_designator": ref_designator,
             "is_junction": bool(is_junction),
-            "pos_2d": {"x": float(x), "y": float(y)},
-            "pos_fb": {"x": float(fb_x), "y": float(fb_y)},
+            "position_2d": {"x": float(x), "y": float(y)},
+            "position_fb": {"x": float(fb_x), "y": float(fb_y)},
             "dxf_path": str(dxf_path or ""),
             "dxf_scale": float(dxf_scale),
             "rotation": float(rotation),
@@ -118,7 +118,7 @@ class HarnessProjectModel:
         """Updates either the drawing position or the 1:1 formboard position of a node."""
         for node in self.data.get("nodes", []):
             if node["node_id"] == node_id:
-                key = "formboard_position_2d" if is_formboard else "position_2d"
+                key = "position_fb" if is_formboard else "position_2d"
                 node[key]["x"] = x
                 node[key]["y"] = y
                 break
@@ -842,7 +842,64 @@ class HarnessProjectModel:
 
         self.data["tolerances"] = normalized
         return normalized
+        
+    def promote_leaf_junctions_to_connectors(self, node_ids: Optional[List[str]] = None) -> List[str]:
+        """Converts any junction node with only 1 connected bundle into a connector node."""
+        bundles = self.data.get("bundles", [])
+        nodes = self.data.get("nodes", [])
 
+        # Count how many bundles attach to each node_id
+        degree_map = {}
+        for b in bundles:
+            s_id = b.get("start_node_id")
+            e_id = b.get("end_node_id")
+            if s_id:
+                degree_map[s_id] = degree_map.get(s_id, 0) + 1
+            if e_id:
+                degree_map[e_id] = degree_map.get(e_id, 0) + 1
+
+        # Collect existing connector reference designators so generated X# names never collide
+        existing_refs = {
+            n.get("ref_designator", "")
+            for n in nodes
+            if not n.get("is_junction", False)
+        }
+        next_idx = 1
+        promoted_ids = []
+
+        for node in nodes:
+            n_id = node.get("node_id")
+            if node_ids is not None and n_id not in node_ids:
+                continue
+            if not node.get("is_junction", False):
+                continue
+
+            if degree_map.get(n_id, 0) == 1:
+                while f"X{next_idx}" in existing_refs:
+                    next_idx += 1
+                new_ref = f"X{next_idx}"
+                existing_refs.add(new_ref)
+                next_idx += 1
+
+                node["is_junction"] = False
+                if not node.get("part_number") or node.get("part_number") in ("JUNCTION", "SPLICE"):
+                    node["part_number"] = "CONN-TBD"
+                if not node.get("ref_designator") or str(node.get("ref_designator", "")).startswith(("J", "Z")):
+                    node["ref_designator"] = new_ref
+
+                node.setdefault("dxf_path", "")
+                node.setdefault("dxf_scale", 1.0)
+                node.setdefault("rotation", 0.0)
+                node.setdefault("auto_rotate", True)
+                node["table_config"] = {
+                    "visible": True,
+                    "offset_2d": {"x": 50.0, "y": -40.0},
+                }
+                node.setdefault("pins", [])
+                promoted_ids.append(n_id)
+
+        return promoted_ids
+        
     def get_tolerance_for_length(self, length_mm: float) -> Optional[dict]:
         """Returns the matching {'index', 'min', 'max', 'upper', 'lower'} rule for a given length in mm."""
         rules = sorted(self.data.get("tolerances", []), key=lambda r: r.get("index", 0))

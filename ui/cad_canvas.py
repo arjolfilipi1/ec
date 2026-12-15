@@ -2510,7 +2510,6 @@ class HarnessCADCanvas(QGraphicsView):
     def _finish_polyline_chain(self):
         """Completes the polyline chain, cleans up preview items, and emits branchChainCompleted(list)."""
         segments = list(self._poly_segments)
-        print("poly finished")
         self._reset_polyline_state()
         if segments:
             self.branchChainCompleted.emit(segments)
@@ -2595,7 +2594,7 @@ class HarnessCADCanvas(QGraphicsView):
 
         if created_count == 0:
             return
-
+        model.promote_leaf_junctions_to_connectors()
         new_data = deepcopy(model.data)
         main_win = getattr(self, "main_window", None)
         if main_win and hasattr(main_win, "undo_stack"):

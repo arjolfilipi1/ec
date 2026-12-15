@@ -220,3 +220,32 @@ class CadDraftingToolbar(QToolBar):
         self.canvas.set_angle_snap_enabled(enabled)
         if enabled and self.canvas.ortho_snap:
             self.canvas.set_ortho_snap_enabled(False)
+    def bind_canvas(self, canvas):
+        """Rebinds toolbar toggles and telemetry readouts to whichever QGraphicsView tab is active."""
+        if self.canvas is not None:
+            for sig, slot in (
+                (self.canvas.gridToggled, self.grid_action.setChecked),
+                (self.canvas.orthoSnapToggled, self.ortho_snap_action.setChecked),
+                (self.canvas.angleSnapToggled, self.angle_snap_action.setChecked),
+                (self.canvas.polylineDrawModeToggled, self.draw_mode_action.setChecked),
+                (self.canvas.cursorMoved, self.update_coordinates),
+                (self.canvas.zoomChanged, self.update_zoom),
+            ):
+                try:
+                    sig.disconnect(slot)
+                except TypeError:
+                    pass
+
+        self.canvas = canvas
+        self.grid_action.setChecked(canvas.show_grid)
+        self.ortho_snap_action.setChecked(canvas.ortho_snap)
+        self.angle_snap_action.setChecked(canvas.snap_angles)
+        self.draw_mode_action.setChecked(canvas.polyline_draw_mode)
+        self.update_zoom(canvas.transform().m11() * 100.0)
+
+        canvas.gridToggled.connect(self.grid_action.setChecked)
+        canvas.orthoSnapToggled.connect(self.ortho_snap_action.setChecked)
+        canvas.angleSnapToggled.connect(self.angle_snap_action.setChecked)
+        canvas.polylineDrawModeToggled.connect(self.draw_mode_action.setChecked)
+        canvas.cursorMoved.connect(self.update_coordinates)
+        canvas.zoomChanged.connect(self.update_zoom)

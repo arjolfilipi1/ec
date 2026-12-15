@@ -19,7 +19,7 @@ from ui.cad_canvas import HarnessCADCanvas
 from commands.harness_commands import AddNodeCommand, RemoveNodeCommand,AddWireCommand,RemoveWireCommand,MoveNodeCommand,BreakBundleCommand
 from ui.wires_tab import WiresTabWidget
 from ui.cad_toolbar import CadDraftingToolbar
-
+from ui.formboard_canvas import FormboardCADCanvas
 class HarnessEditorWindow(QMainWindow):
     def __init__(self):
         super().__init__()
@@ -82,7 +82,29 @@ class HarnessEditorWindow(QMainWindow):
         """Refreshes tree view and canvas whenever model state changes (undo/redo/edit)."""
         self.project_tree.load_project(self.current_project)
         self.cad_canvas.load_topology(self.current_project)
+        self.formboard_canvas.load_topology(self.current_project)
         self.wires_tab.load_project(self.current_project)
+    def handle_formboard_nodes_moved(self, moved_data: dict):
+        """Updates formboard_position_2d independently of schematic position_2d."""
+        from commands.harness_commands import ModifyHarnessCommand
+
+        command = ModifyHarnessCommand(
+            self.current_project,
+            f"Move {len(moved_data)} Formboard Node(s)",
+            self.refresh_views
+        )
+        for node_id, new_pos in moved_data.items():
+            self.current_project.update_node_position(
+                node_id, new_pos["x"], new_pos["y"], is_formboard=True
+            )
+        command.set_new_state()
+        self.undo_stack.push(command)
+
+    def _on_workspace_tab_changed(self, index: int):
+        """Points CadDraftingToolbar readouts and toggles to the active QGraphicsView tab."""
+        active_view = self.workspace_tabs.widget(index)
+        if hasattr(self, "cad_toolbar") and active_view:
+            self.cad_toolbar.bind_canvas(active_view)
     def _load_sample_data(self):
         """Loads a sample multi-branch harness project topology for demonstration[cite: 1]."""
         self.current_project.data = {
@@ -97,6 +119,7 @@ class HarnessEditorWindow(QMainWindow):
                     "ref_designator": "X1",
                     "dxf_path":"1-967626-1-g-3d_front.dxf",
                     "position_2d": {"x": 41.0, "y": -222.0}, 
+                    "position_fb": {"x": 41.0, "y": -222.0}, 
                     "pins": [{"cavity_id": "1", "signal_name": "CAN_H", "insertion_depth_mm": 4.5}, {"cavity_id": "2", "signal_name": "CAN_L", "insertion_depth_mm": 4.5}]
                 }, 
                 {
@@ -104,6 +127,7 @@ class HarnessEditorWindow(QMainWindow):
                     "part_number": "CONN-SEN-3P", 
                     "ref_designator": "X2", 
                     "position_2d": {"x": 600.0, "y": 200.0}, 
+                    "position_fb": {"x": 600.0, "y": 200.0}, 
                     "pins": [{"cavity_id": "A", "signal_name": "CAN_H", "insertion_depth_mm": 3.0}, {"cavity_id": "B", "signal_name": "CAN_L", "insertion_depth_mm": 3.0}]
                 }, 
                 {
@@ -111,6 +135,7 @@ class HarnessEditorWindow(QMainWindow):
                     "part_number": "CONN-X3-2P", 
                     "ref_designator": "X3", 
                     "position_2d": {"x": 350.0, "y": 300.0}, 
+                    "position_fb": {"x": 350.0, "y": 300.0}, 
                     "pins": [{"cavity_id": "1", "signal_name": "GND", "insertion_depth_mm": 3.5}]
                 }, 
                 {
@@ -118,6 +143,7 @@ class HarnessEditorWindow(QMainWindow):
                     "part_number": "SPLICE-JUNCTION-GEN", 
                     "ref_designator": "J1", 
                     "position_2d": {"x": 320.5, "y": -11.0}, 
+                    "position_fb": {"x": 320.5, "y": -11.0}, 
                     "pins": []
                 }
             ], 
@@ -152,7 +178,7 @@ class HarnessEditorWindow(QMainWindow):
 
     def _init_ui(self):
         main_splitter = QSplitter(Qt.Horizontal)
-
+        
         # Left Dock / Tree View (Project Hierarchy)
         self.project_tree = HarnessProjectTreeView()
         self.project_tree.wireDoubleClicked.connect(self.show_wire_properties)
@@ -170,18 +196,34 @@ class HarnessEditorWindow(QMainWindow):
         self.sidebar_tabs.addTab(self.wires_tab, "Wires")
         main_splitter.addWidget(self.sidebar_tabs)
 
-        # Center Drawing & Layout Engine Canvas Workspace
+        # --- Center Multi-View Tab Workspace ---
+        self.workspace_tabs = QTabWidget()
+        self.workspace_tabs.setDocumentMode(True)
+        
+        # Tab 1: Existing Schematic / Topology Canvas
         self.cad_canvas = HarnessCADCanvas(self)
-
         self.cad_canvas.nodesMoved.connect(self.handle_nodes_moved)
         self.cad_canvas.nodeDeletionRequested.connect(self.remove_connector_action)
         self.cad_canvas.tableMoved.connect(self.handle_table_moved)
-        # NEW: Catch the decoupled bundle signals
         self.cad_canvas.bundleBreakRequested.connect(self.handle_bundle_break_requested)
         self.cad_canvas.bundleLengthEdited.connect(self.handle_bundle_length_edited)
-        self.cad_canvas.bundlePropertiesRequested.connect(self.show_bundle_properties) 
+        self.cad_canvas.bundlePropertiesRequested.connect(self.show_bundle_properties)
         self.cad_canvas.wireHighlightRequested.connect(self.handle_wire_highlight_requested)
-        main_splitter.addWidget(self.cad_canvas)
+        self.workspace_tabs.addTab(self.cad_canvas, "Harness Topology")
+        # Tab 2: New QGraphicsView (e.g., 1:1 Formboard / Production Document View)
+        self.formboard_canvas = FormboardCADCanvas(self)
+        self.formboard_canvas.nodesMoved.connect(self.handle_formboard_nodes_moved)
+        self.formboard_canvas.nodeDeletionRequested.connect(self.remove_connector_action)
+        self.formboard_canvas.bundleBreakRequested.connect(self.handle_bundle_break_requested)
+        self.formboard_canvas.bundleLengthEdited.connect(self.handle_bundle_length_edited)
+        self.formboard_canvas.bundlePropertiesRequested.connect(self.show_bundle_properties)
+        self.formboard_canvas.wireHighlightRequested.connect(self.handle_wire_highlight_requested)
+        self.workspace_tabs.addTab(self.formboard_canvas, "1:1 Formboard")
+        
+        # Re-bind CadDraftingToolbar whenever the user switches tabs
+        self.workspace_tabs.currentChanged.connect(self._on_workspace_tab_changed)
+        
+        main_splitter.addWidget(self.workspace_tabs)
         self.project_tree.entitySelected.connect(self.cad_canvas.highlight_entity)
         main_splitter.setSizes([350, 1050])
         self.setCentralWidget(main_splitter)
