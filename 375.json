@@ -9,8 +9,8 @@
       "part_number": "1",
       "ref_designator": "STVBT 02",
       "position_2d": {
-        "x": -64.5877173913043,
-        "y": 145.52304347826083
+        "x": -1116.1,
+        "y": 59.4
       },
       "pins": [
         {
@@ -29,15 +29,24 @@
           "x": -73.0,
           "y": -213.5
         }
-      }
+      },
+      "rotation": 45.0,
+      "position_fb": {
+        "x": -53.3,
+        "y": 143.8
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 01",
       "part_number": "1",
       "ref_designator": "STVBT 01",
       "position_2d": {
-        "x": -114.71434782608688,
-        "y": 294.96032608695646
+        "x": -1141.1,
+        "y": 295.5
       },
       "pins": [
         {
@@ -91,15 +100,24 @@
           "x": -180.0,
           "y": 63.0
         }
-      }
+      },
+      "rotation": 0.0,
+      "position_fb": {
+        "x": -114.8,
+        "y": 303.8
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "C:/Users/filipi/Desktop/prog/ec/1-967626-1-g-3d_front.dxf",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 13",
       "part_number": "1",
       "ref_designator": "STVBT 13",
       "position_2d": {
-        "x": 650.810198546055,
-        "y": -20.13678619706348
+        "x": 783.4,
+        "y": -7.7
       },
       "pins": [
         {
@@ -118,15 +136,24 @@
           "x": -172.1,
           "y": -132.5
         }
-      }
+      },
+      "rotation": 60.0,
+      "position_fb": {
+        "x": 648.6,
+        "y": -5.2
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 03",
       "part_number": "1",
       "ref_designator": "STVBT 03",
       "position_2d": {
-        "x": 897.1684847031247,
-        "y": -43.871380390624836
+        "x": 960.9,
+        "y": -74.3
       },
       "pins": [
         {
@@ -155,15 +182,24 @@
           "x": -50.4,
           "y": -195.1
         }
-      }
+      },
+      "rotation": 120.01,
+      "position_fb": {
+        "x": 960.9,
+        "y": -74.3
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 14",
       "part_number": "1",
       "ref_designator": "STVBT 14",
       "position_2d": {
-        "x": 1239.3296065285326,
-        "y": 118.1075373423914
+        "x": 1298.8,
+        "y": 169.7
       },
       "pins": [
         {
@@ -182,15 +218,24 @@
           "x": 81.8,
           "y": -212.1
         }
-      }
+      },
+      "rotation": 135.0,
+      "position_fb": {
+        "x": 1281.2,
+        "y": 107.9
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 12",
       "part_number": "1",
       "ref_designator": "STVBT 12",
       "position_2d": {
-        "x": 1386.9928913043484,
-        "y": 280.065081521739
+        "x": 1389.7,
+        "y": 295.7
       },
       "pins": [
         {
@@ -209,15 +254,24 @@
           "x": 97.0,
           "y": -118.0
         }
-      }
+      },
+      "rotation": 180.0,
+      "position_fb": {
+        "x": 1389.7,
+        "y": 295.7
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 06",
       "part_number": "1",
       "ref_designator": "STVBT 06",
       "position_2d": {
-        "x": 1309.2327499999997,
-        "y": 515.6958749999999
+        "x": 1383.6,
+        "y": 690.1
       },
       "pins": [
         {
@@ -276,19 +330,24 @@
           "x": -326.7,
           "y": 25.4
         }
-      }
+      },
+      "rotation": 225.0,
+      "position_fb": {
+        "x": 1248.8,
+        "y": 554.5
+      },
+      "orientation": "front",
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_DEAB",
       "part_number": "SPLICE-Z-JUNCTION",
       "ref_designator": "Z1",
       "position_2d": {
-        "x": 737.7500000000002,
-        "y": 279.04999999999995
-      },
-      "formboard_position_2d": {
-        "x": 787.2,
-        "y": 57.1
+        "x": 783.0,
+        "y": 290.8
       },
       "pins": [],
       "table_config": {
@@ -325,19 +384,24 @@
         ],
         "visible": true
       },
-      "is_junction": true
+      "is_junction": true,
+      "position_fb": {
+        "x": 787.2,
+        "y": 57.1
+      },
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_557E",
       "part_number": "SPLICE-Z-JUNCTION",
       "ref_designator": "Z2",
       "position_2d": {
-        "x": 982.8000000000002,
-        "y": 280.5
-      },
-      "formboard_position_2d": {
-        "x": 1031.0,
-        "y": 259.5
+        "x": 988.6,
+        "y": 295.1
       },
       "pins": [],
       "table_config": {
@@ -374,19 +438,24 @@
         ],
         "visible": true
       },
-      "is_junction": true
+      "is_junction": true,
+      "position_fb": {
+        "x": 1031.0,
+        "y": 259.5
+      },
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_F2DC",
       "part_number": "SPLICE-Z-JUNCTION",
       "ref_designator": "Z3",
       "position_2d": {
-        "x": 793.7913043478266,
-        "y": 70.03478260869565
-      },
-      "formboard_position_2d": {
-        "x": 795.0233563450396,
-        "y": 71.12910933460653
+        "x": 852.9,
+        "y": 112.7
       },
       "pins": [],
       "table_config": {
@@ -423,81 +492,110 @@
         ],
         "visible": true
       },
-      "is_junction": true
+      "is_junction": true,
+      "position_fb": {
+        "x": 795.0233563450396,
+        "y": 71.12910933460653
+      },
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "LV1",
       "part_number": "SPLICE-Z-JUNCTION",
       "ref_designator": "LV1",
       "position_2d": {
-        "x": 388.9184782608697,
-        "y": 296.1771739130434
-      },
-      "formboard_position_2d": {
-        "x": 455.8750000000001,
-        "y": 300.525
+        "x": 586.0,
+        "y": 298.2
       },
       "pins": [],
       "table_config": {
         "offset_2d": {
-          "x": -159.0,
-          "y": 111.0
+          "x": -287.2,
+          "y": 184.5
         },
         "columns": [],
         "visible": true
       },
-      "is_junction": true
+      "is_junction": true,
+      "position_fb": {
+        "x": 455.8750000000001,
+        "y": 300.525
+      },
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "LV2",
       "part_number": "SPLICE-Z-JUNCTION",
       "ref_designator": "LV2",
       "position_2d": {
-        "x": 570.7916250000003,
-        "y": 297.80837500000007
-      },
-      "formboard_position_2d": {
-        "x": 627.3125000000002,
-        "y": 282.28749999999997
+        "x": 654.7,
+        "y": 294.0
       },
       "pins": [],
       "table_config": {
         "offset_2d": {
-          "x": 38.0,
-          "y": 103.0
+          "x": 60.8,
+          "y": 190.1
         },
         "columns": [],
         "visible": true
       },
-      "is_junction": true
+      "is_junction": true,
+      "position_fb": {
+        "x": 627.3125000000002,
+        "y": 282.28749999999997
+      },
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "J_9535f4",
       "position_2d": {
-        "x": 106.70809307280598,
-        "y": 303.84131021953397
+        "x": -880.0,
+        "y": 295.5
       },
       "ref_designator": "J_9535f4",
-      "formboard_position_2d": {
+      "component_part_number": "Junction",
+      "is_junction": true,
+      "position_fb": {
         "x": 106.70809307280598,
         "y": 303.84131021953397
       },
-      "component_part_number": "Junction",
-      "is_junction": true
+      "orientation": "down",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     },
     {
       "node_id": "J_63f5bd",
       "position_2d": {
-        "x": 1168.4574610965415,
-        "y": 281.8347166428591
+        "x": 1172.8,
+        "y": 295.7
       },
       "ref_designator": "J_63f5bd",
-      "formboard_position_2d": {
+      "component_part_number": "Junction",
+      "is_junction": true,
+      "position_fb": {
         "x": 1127.5878958791504,
         "y": 255.74776012111994
       },
-      "component_part_number": "Junction",
-      "is_junction": true
+      "orientation": "front",
+      "rotation": 0.0,
+      "auto_rotate": true,
+      "dxf_path": "",
+      "dxf_scale": 1.0
     }
   ],
   "bundles": [
@@ -505,12 +603,28 @@
       "bundle_id": "BUN-4E19",
       "start_node_id": "stvbt 06",
       "end_node_id": "z_557E",
-      "length_mm": 112.9,
+      "length_mm": 560.0,
       "coverings": [
         {
-          "part_number": "CORR-NW-7.5",
-          "start_ratio": 0.0,
-          "end_ratio": 1.0
+          "covering_id": "COV-B084",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "stvbt 06",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": [
+        {
+          "fixture_id": "FIX-1F6A",
+          "fixture_type": "CLIP",
+          "part_number": "510401003100",
+          "anchor_node_id": "z_557E",
+          "offset_mm": 250.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
         }
       ]
     },
@@ -519,21 +633,151 @@
       "start_node_id": "z_557E",
       "end_node_id": "z_DEAB",
       "length_mm": 112.9,
-      "coverings": []
+      "coverings": [
+        {
+          "covering_id": "COV-CC99",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_557E",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-1FCB",
       "start_node_id": "z_DEAB",
       "end_node_id": "LV2",
-      "length_mm": 184.9,
-      "coverings": []
+      "length_mm": 30.0,
+      "coverings": [
+        {
+          "covering_id": "COV-24C4",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_DEAB",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": [
+        {
+          "fixture_id": "FIX-28D7",
+          "fixture_type": "CLIP",
+          "part_number": "GENERIC-FIX",
+          "anchor_node_id": "z_DEAB",
+          "offset_mm": 15.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        }
+      ]
     },
     {
       "bundle_id": "B_e8b6cf",
       "start_node_id": "LV1",
       "end_node_id": "J_9535f4",
-      "length_mm": 369.8,
-      "coverings": []
+      "length_mm": 1090.0,
+      "coverings": [
+        {
+          "covering_id": "COV-95CB",
+          "part_number": "CORR-NW-10",
+          "mode": "END_LENGTH",
+          "anchor_node_id": "J_9535f4",
+          "end_offset_mm": 15.0,
+          "length_mm": 400.0
+        },
+        {
+          "covering_id": "COV-D95B",
+          "part_number": "CORR-NW-8.5",
+          "mode": "START_LENGTH",
+          "anchor_node_id": "J_9535f4",
+          "start_offset_mm": 0.0,
+          "length_mm": 540.0
+        },
+        {
+          "covering_id": "COV-F3A4",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "START_LENGTH",
+          "anchor_node_id": "LV1",
+          "start_offset_mm": 0.0,
+          "length_mm": 50.0
+        },
+        {
+          "covering_id": "COV-D25B",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "START_LENGTH",
+          "anchor_node_id": "LV1",
+          "start_offset_mm": 450.0,
+          "length_mm": 120.0
+        },
+        {
+          "covering_id": "COV-6415",
+          "part_number": "CORR-NW-7.5",
+          "mode": "MARGINS",
+          "anchor_node_id": "LV1",
+          "start_offset_mm": 1050.0,
+          "end_offset_mm": 20.0
+        }
+      ],
+      "fixtures": [
+        {
+          "fixture_id": "FIX-D193",
+          "fixture_type": "CLIP",
+          "part_number": "510401001244",
+          "anchor_node_id": "LV1",
+          "offset_mm": 55.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        },
+        {
+          "fixture_id": "FIX-4F14",
+          "fixture_type": "CLIP",
+          "part_number": "510401001255",
+          "anchor_node_id": "LV1",
+          "offset_mm": 360.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        },
+        {
+          "fixture_id": "FIX-3388",
+          "fixture_type": "CLIP",
+          "part_number": "510401001244",
+          "anchor_node_id": "J_9535f4",
+          "offset_mm": 117.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        },
+        {
+          "fixture_id": "FIX-98EF",
+          "fixture_type": "CLIP",
+          "part_number": "510401001244",
+          "anchor_node_id": "J_9535f4",
+          "offset_mm": 337.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        },
+        {
+          "fixture_id": "FIX-8C3E",
+          "fixture_type": "CLIP",
+          "part_number": "510401001244",
+          "anchor_node_id": "J_9535f4",
+          "offset_mm": 527.5,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        }
+      ]
     },
     {
       "bundle_id": "B_0936c7",
@@ -546,13 +790,35 @@
       "bundle_id": "B_495957",
       "start_node_id": "J_9535f4",
       "end_node_id": "stvbt 02",
-      "length_mm": 100.0
+      "length_mm": 100.0,
+      "coverings": [
+        {
+          "covering_id": "COV-A0FE",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "J_9535f4",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "B_63ad41",
       "start_node_id": "J_63f5bd",
       "end_node_id": "stvbt 14",
-      "length_mm": 180.0
+      "length_mm": 180.0,
+      "coverings": [
+        {
+          "covering_id": "COV-42C5",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "J_63f5bd",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-F430",
@@ -580,14 +846,34 @@
       "start_node_id": "z_F2DC",
       "end_node_id": "stvbt 13",
       "length_mm": 20.0,
-      "coverings": []
+      "coverings": [
+        {
+          "covering_id": "COV-1B5B",
+          "part_number": "580040001941",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_F2DC",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-36C1",
       "start_node_id": "z_DEAB",
       "end_node_id": "z_F2DC",
       "length_mm": 80.0,
-      "coverings": []
+      "coverings": [
+        {
+          "covering_id": "COV-E4A0",
+          "part_number": "580040001941",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_DEAB",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-430F",
@@ -608,7 +894,17 @@
       "start_node_id": "z_F2DC",
       "end_node_id": "stvbt 03",
       "length_mm": 70.0,
-      "coverings": []
+      "coverings": [
+        {
+          "covering_id": "COV-7149",
+          "part_number": "580040001941",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_F2DC",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-905F",
@@ -622,14 +918,46 @@
       "start_node_id": "J_63f5bd",
       "end_node_id": "stvbt 12",
       "length_mm": 170.0,
-      "coverings": []
+      "coverings": [
+        {
+          "covering_id": "COV-9847",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "J_63f5bd",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": [
+        {
+          "fixture_id": "FIX-14D5",
+          "fixture_type": "CLIP",
+          "part_number": "510401003100",
+          "anchor_node_id": "stvbt 12",
+          "offset_mm": 15.0,
+          "tol_plus_mm": 2.0,
+          "tol_minus_mm": 2.0,
+          "orientation": "front",
+          "is_reference": false
+        }
+      ]
     },
     {
       "bundle_id": "BUN-9F8F",
       "start_node_id": "z_557E",
       "end_node_id": "J_63f5bd",
-      "length_mm": 85.0,
-      "coverings": []
+      "length_mm": 170.0,
+      "coverings": [
+        {
+          "covering_id": "COV-2707",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "z_557E",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-F0AF",
@@ -642,8 +970,18 @@
       "bundle_id": "BUN-171F",
       "start_node_id": "LV2",
       "end_node_id": "LV1",
-      "length_mm": 92.5,
-      "coverings": []
+      "length_mm": 30.0,
+      "coverings": [
+        {
+          "covering_id": "COV-8C0A",
+          "part_number": "TAPE-COROPLAST-8551",
+          "mode": "MARGINS",
+          "anchor_node_id": "LV2",
+          "start_offset_mm": 0.0,
+          "end_offset_mm": 0.0
+        }
+      ],
+      "fixtures": []
     },
     {
       "bundle_id": "BUN-A98F",
@@ -683,7 +1021,8 @@
       ],
       "extra_length_mm": 20.0,
       "stripe_color": "",
-      "wire_part_number": "WIRE-0.75-OR"
+      "wire_part_number": "WIRE-0.75-OR",
+      "is_highlighted": false
     },
     {
       "wire_id": "GM2317",
@@ -838,7 +1177,8 @@
       ],
       "extra_length_mm": 20.0,
       "stripe_color": "",
-      "wire_part_number": "WIRE-0.75-RD"
+      "wire_part_number": "WIRE-0.75-RD",
+      "is_highlighted": false
     },
     {
       "wire_id": "GM2316",
@@ -866,7 +1206,8 @@
       ],
       "extra_length_mm": 20.0,
       "stripe_color": "",
-      "wire_part_number": "WIRE-0.75-RD"
+      "wire_part_number": "WIRE-0.75-RD",
+      "is_highlighted": false
     },
     {
       "wire_id": "GM2320",
@@ -898,7 +1239,8 @@
       ],
       "extra_length_mm": 20.0,
       "stripe_color": "",
-      "wire_part_number": "WIRE-0.75-RD"
+      "wire_part_number": "WIRE-0.75-RD",
+      "is_highlighted": false
     },
     {
       "wire_id": "GM2321",
@@ -926,7 +1268,8 @@
       ],
       "extra_length_mm": 20.0,
       "stripe_color": "",
-      "wire_part_number": "WIRE-0.75-RD"
+      "wire_part_number": "WIRE-0.75-RD",
+      "is_highlighted": false
     },
     {
       "wire_id": "GM2312",
@@ -1077,5 +1420,23 @@
       ]
     }
   ],
-  "cables": []
+  "cables": [],
+  "tolerances": [
+    {
+      "index": 0,
+      "min": 0.0,
+      "max": 100.0,
+      "upper": 3.0,
+      "lower": 3.0
+    },
+    {
+      "index": 1,
+      "min": 100.0,
+      "max": 9999.0,
+      "upper": 5.0,
+      "lower": 5.0
+    }
+  ],
+  "reference_pdf": null,
+  "twisted_pairs": []
 }
