@@ -142,6 +142,7 @@ class HarnessEditorWindow(QMainWindow):
                     "node_id": "node_junc_19F9", 
                     "part_number": "SPLICE-JUNCTION-GEN", 
                     "ref_designator": "J1", 
+                    "is_junction":True,
                     "position_2d": {"x": 320.5, "y": -11.0}, 
                     "position_fb": {"x": 320.5, "y": -11.0}, 
                     "pins": []

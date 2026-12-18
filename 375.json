@@ -38,7 +38,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": -827.291,
+        "y": -2.312
+      }
     },
     {
       "node_id": "stvbt 01",
@@ -109,7 +113,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "C:/Users/filipi/Desktop/prog/ec/1-967626-1-g-3d_front.dxf",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": -819.761,
+        "y": 100.218
+      }
     },
     {
       "node_id": "stvbt 13",
@@ -137,7 +145,7 @@
           "y": -132.5
         }
       },
-      "rotation": 60.0,
+      "rotation": 45.0,
       "position_fb": {
         "x": 648.6,
         "y": -5.2
@@ -145,7 +153,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 408.438,
+        "y": -20.785
+      }
     },
     {
       "node_id": "stvbt 03",
@@ -191,7 +203,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 511.914,
+        "y": -74.408
+      }
     },
     {
       "node_id": "stvbt 14",
@@ -227,7 +243,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 867.145,
+        "y": -56.538
+      }
     },
     {
       "node_id": "stvbt 12",
@@ -263,7 +283,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 923.046,
+        "y": 102.561
+      }
     },
     {
       "node_id": "stvbt 06",
@@ -331,7 +355,7 @@
           "y": 25.4
         }
       },
-      "rotation": 225.0,
+      "rotation": 210.0,
       "position_fb": {
         "x": 1248.8,
         "y": 554.5
@@ -339,7 +363,11 @@
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 1061.992,
+        "y": 404.507
+      }
     },
     {
       "node_id": "z_DEAB",
@@ -393,7 +421,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 425.172,
+        "y": 99.647
+      }
     },
     {
       "node_id": "z_557E",
@@ -447,7 +479,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 538.047,
+        "y": 102.007
+      }
     },
     {
       "node_id": "z_F2DC",
@@ -501,7 +537,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 454.4,
+        "y": 25.177
+      }
     },
     {
       "node_id": "LV1",
@@ -529,7 +569,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 365.237,
+        "y": 102.23
+      }
     },
     {
       "node_id": "LV2",
@@ -557,7 +601,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 395.181,
+        "y": 100.395
+      }
     },
     {
       "node_id": "J_9535f4",
@@ -576,7 +624,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": -724.761,
+        "y": 100.218
+      }
     },
     {
       "node_id": "J_63f5bd",
@@ -595,7 +647,11 @@
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0
+      "dxf_scale": 1.0,
+      "formboard_position_2d": {
+        "x": 708.048,
+        "y": 102.572
+      }
     }
   ],
   "bundles": [

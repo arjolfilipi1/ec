@@ -16,7 +16,30 @@ class HarnessProjectModel:
         {"index": 0, "min": 0.0, "max": 100.0, "upper": 3.0, "lower": 3.0},
         {"index": 1, "min": 100.0, "max": 9999.0, "upper": 5.0, "lower": 5.0},
     ]
-
+    BOARD_PRESETS = {
+        '2500x300':(2500.0,	300.0),
+        '1250x300':(1250.0,	300.0),
+        '2500x600':(2500.0,	600.0),
+        '2500x1200':(2500.0,1200.0)
+    }
+    DEFAULT_FORMBOARD_SHEET = {
+        "preset_name": "2500x300",
+        "width_mm": 2500.0,
+        "height_mm": 600.0,
+        "origin_x": 0.0,
+        "origin_y": 0.0,
+        "margins": {"top": 50.0, "right": 50.0, "bottom": 50.0, "left": 50.0},
+        "snap_to_margin": False,
+        "grid_size_mm": 10.0,
+        "visible": True,
+        "tiling": {
+            "enabled": False,
+            "tile_width_mm": 841.0,
+            "tile_height_mm": 594.0,
+            "overlap_mm": 15.0,
+        },
+        "keepout_zones": [],
+    }
     def __init__(self, project_data: Optional[dict] = None):
         if project_data:
             self.data = project_data
@@ -32,7 +55,7 @@ class HarnessProjectModel:
             self.data.setdefault("twisted_pairs", [])
             self.data.setdefault("wires", [])
             self.data.setdefault("cables", [])
-
+            self.data.setdefault("formboard_sheet", copy.deepcopy(self.DEFAULT_FORMBOARD_SHEET))
             # Migrate legacy node keys if present
             for node in self.data["nodes"]:
                 if "formboard_position_2d" in node and "position_fb" not in node:
@@ -50,6 +73,7 @@ class HarnessProjectModel:
                 "revision": "A",
                 "units": "MM_AWG",
                 "tolerances": copy.deepcopy(self.DEFAULT_TOLERANCE_TABLE),
+                "formboard_sheet": copy.deepcopy(self.DEFAULT_FORMBOARD_SHEET),
                 "reference_pdf": None,
                 "nodes": [],
                 "bundles": [],
@@ -1215,10 +1239,609 @@ class HarnessProjectModel:
                     return rule
 
         return rules[-1] if rules else None
+    def get_lighter_branch_from_junction(self, junction_node_id: str) -> Dict[str, Any]:
+        """Partitions the graph around `junction_node_id` into connected branches,
+        keeps the branch with the most nodes anchored, and returns the lighter
+        node_ids and bundle_ids that should move with the junction."""
+        adj: Dict[str, List[Tuple[str, str]]] = {}
+        for b in self.data.get("bundles", []):
+            u, v, bid = b["start_node_id"], b["end_node_id"], b["bundle_id"]
+            adj.setdefault(u, []).append((v, bid))
+            adj.setdefault(v, []).append((u, bid))
 
+        neighbors = adj.get(junction_node_id, [])
+        if len(neighbors) <= 1:
+            return {"anchor_branch": None, "lighter_nodes": [], "lighter_bundles": []}
+
+        branches = []
+        visited_global = {junction_node_id}
+
+        for nbr_id, first_bundle_id in neighbors:
+            if nbr_id in visited_global:
+                continue  # Cycle detected: already part of a previously explored branch
+
+            branch_nodes = {nbr_id}
+            branch_bundles = {first_bundle_id}
+            queue = deque([nbr_id])
+            visited_global.add(nbr_id)
+
+            while queue:
+                curr = queue.popleft()
+                for nxt, bid in adj.get(curr, []):
+                    if nxt == junction_node_id:
+                        continue
+                    branch_bundles.add(bid)
+                    if nxt not in visited_global:
+                        visited_global.add(nxt)
+                        branch_nodes.add(nxt)
+                        queue.append(nxt)
+
+            branches.append({
+                "entry_bundle_id": first_bundle_id,
+                "nodes": sorted(branch_nodes),
+                "bundles": sorted(branch_bundles),
+                "node_count": len(branch_nodes),
+            })
+
+        # Keep the branch with the highest node_count anchored; move the rest
+        branches.sort(key=lambda br: br["node_count"], reverse=True)
+        anchor = branches[0]
+        lighter_nodes = [nid for br in branches[1:] for nid in br["nodes"]]
+        lighter_bundles = [bid for br in branches[1:] for bid in br["bundles"]]
+
+        return {
+            "anchor_branch": anchor,
+            "lighter_nodes": lighter_nodes,
+            "lighter_bundles": lighter_bundles,
+        }
+    
+    #waypoint
+    def add_bundle_waypoint(
+        self,
+        bundle_id: str,
+        x: float,
+        y: float,
+        bend_radius_mm: float = 0.0,
+        index: Optional[int] = None,
+    ) -> Optional[dict]:
+        """Inserts a formboard bend/elbow waypoint into a bundle at `index` (or appends at the end)."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return None
+
+        wp = {
+            "x": round(float(x), 2),
+            "y": round(float(y), 2),
+            "bend_radius_mm": max(0.0, float(bend_radius_mm)),
+        }
+        wps = bundle.setdefault("fb_waypoints", [])
+        if index is None or index >= len(wps):
+            wps.append(wp)
+        else:
+            wps.insert(max(0, int(index)), wp)
+        return wp
+
+    def update_bundle_waypoint(
+        self,
+        bundle_id: str,
+        index: int,
+        x: Optional[float] = None,
+        y: Optional[float] = None,
+        bend_radius_mm: Optional[float] = None,
+    ) -> Optional[dict]:
+        """Moves an existing formboard waypoint or updates its bend radius."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return None
+        wps = bundle.get("fb_waypoints", [])
+        if not (0 <= index < len(wps)):
+            return None
+
+        wp = wps[index]
+        if x is not None:
+            wp["x"] = round(float(x), 2)
+        if y is not None:
+            wp["y"] = round(float(y), 2)
+        if bend_radius_mm is not None:
+            wp["bend_radius_mm"] = max(0.0, float(bend_radius_mm))
+        return wp
+
+    def remove_bundle_waypoint(self, bundle_id: str, index: int) -> bool:
+        """Removes a formboard waypoint by index."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return False
+        wps = bundle.get("fb_waypoints", [])
+        if not (0 <= index < len(wps)):
+            return False
+        wps.pop(index)
+        return True
+
+    def clear_bundle_waypoints(self, bundle_id: str) -> bool:
+        """Straightens a bundle on the formboard by clearing all bend waypoints."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return False
+        bundle["fb_waypoints"] = []
+        return True
+
+    def get_bundle_fb_polyline_length(self, bundle_id: str) -> float:
+        """Computes cumulative 1:1 formboard polyline length, adjusting for rounded bend radii."""
+        bundle = next((b for b in self.data.get("bundles", []) if b["bundle_id"] == bundle_id), None)
+        if not bundle:
+            return 0.0
+
+        start_n = self.get_node(bundle["start_node_id"])
+        end_n = self.get_node(bundle["end_node_id"])
+        if not start_n or not end_n:
+            return 0.0
+
+        p_start = start_n.get("position_fb", start_n.get("position_2d", {"x": 0.0, "y": 0.0}))
+        p_end = end_n.get("position_fb", end_n.get("position_2d", {"x": 0.0, "y": 0.0}))
+        wps = bundle.get("fb_waypoints", [])
+
+        pts = [(p_start["x"], p_start["y"])] + [(wp["x"], wp["y"]) for wp in wps] + [(p_end["x"], p_end["y"])]
+        total = 0.0
+        for i in range(len(pts) - 1):
+            total += math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+
+        # Apply arc-length correction at each interior waypoint with bend_radius_mm > 0
+        for i, wp in enumerate(wps):
+            r = wp.get("bend_radius_mm", 0.0)
+            if r <= 0.0:
+                continue
+            p_prev, p_curr, p_next = pts[i], pts[i + 1], pts[i + 2]
+            v1x, v1y = p_prev[0] - p_curr[0], p_prev[1] - p_curr[1]
+            v2x, v2y = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
+            l1, l2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+            if l1 == 0.0 or l2 == 0.0:
+                continue
+            cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+            interior_angle = math.acos(cos_a)
+            deflection = math.pi - interior_angle
+            if deflection <= 1e-4 or interior_angle <= 1e-4:
+                continue
+            tangent_len = r * math.tan(deflection / 2.0)
+            arc_len = r * deflection
+            # Clamp tangent so it doesn't exceed half the adjacent segment
+            max_t = min(l1, l2) * 0.5
+            if tangent_len > max_t:
+                eff_r = max_t / math.tan(deflection / 2.0)
+                tangent_len = max_t
+                arc_len = eff_r * deflection
+            total += arc_len - (2.0 * tangent_len)
+
+        return round(total, 2)
     # ------------------------------------------------------------------
     # SERIALIZATION
     # ------------------------------------------------------------------
+    def set_formboard_sheet(
+        self,
+        preset_name: str = "4x8_PLYWOOD",
+        width_mm: Optional[float] = None,
+        height_mm: Optional[float] = None,
+        origin_x: Optional[float] = None,
+        origin_y: Optional[float] = None,
+        margins: Optional[dict] = None,
+        snap_to_margin: Optional[bool] = None,
+        grid_size_mm: Optional[float] = None,
+        visible: Optional[bool] = None,
+    ) -> dict:
+        """Configures the 1:1 formboard sheet preset, dimensions, origin, and margins."""
+        sheet = self.data.setdefault("formboard_sheet", copy.deepcopy(self.DEFAULT_FORMBOARD_SHEET))
+        preset_key = preset_name.upper().strip()
+        if preset_key in self.BOARD_PRESETS:
+            sheet["preset_name"] = preset_key
+            pw, ph = self.BOARD_PRESETS[preset_key]
+            sheet["width_mm"] = float(width_mm) if width_mm is not None else pw
+            sheet["height_mm"] = float(height_mm) if height_mm is not None else ph
+        else:
+            sheet["preset_name"] = preset_name
+            if width_mm is not None:
+                sheet["width_mm"] = float(width_mm)
+            if height_mm is not None:
+                sheet["height_mm"] = float(height_mm)
 
+        if origin_x is not None:
+            sheet["origin_x"] = float(origin_x)
+        if origin_y is not None:
+            sheet["origin_y"] = float(origin_y)
+        if margins is not None:
+            m = sheet.setdefault("margins", {"top": 50.0, "right": 50.0, "bottom": 50.0, "left": 50.0})
+            for side in ("top", "right", "bottom", "left"):
+                if side in margins:
+                    m[side] = float(margins[side])
+        if snap_to_margin is not None:
+            sheet["snap_to_margin"] = bool(snap_to_margin)
+        if grid_size_mm is not None:
+            sheet["grid_size_mm"] = max(0.0, float(grid_size_mm))
+        if visible is not None:
+            sheet["visible"] = bool(visible)
+
+        return sheet
+
+    def set_formboard_tiling(
+        self,
+        enabled: bool,
+        tile_width_mm: float = 841.0,
+        tile_height_mm: float = 594.0,
+        overlap_mm: float = 15.0,
+    ) -> dict:
+        """Configures tiled plotter sheet overlay settings (e.g., A1/A3 tiles for large boards)."""
+        sheet = self.data.setdefault("formboard_sheet", copy.deepcopy(self.DEFAULT_FORMBOARD_SHEET))
+        sheet["tiling"] = {
+            "enabled": bool(enabled),
+            "tile_width_mm": float(tile_width_mm),
+            "tile_height_mm": float(tile_height_mm),
+            "overlap_mm": max(0.0, float(overlap_mm)),
+        }
+        return sheet["tiling"]
+
+    def add_keepout_zone(
+        self,
+        zone_type: str,
+        x: float,
+        y: float,
+        radius_mm: Optional[float] = None,
+        w: Optional[float] = None,
+        h: Optional[float] = None,
+        label: str = "",
+        zone_id: Optional[str] = None,
+    ) -> dict:
+        """Adds a circular (mounting hole) or rectangular (title block/fixture) keep-out zone."""
+        zt = zone_type.lower().strip()
+        if zt not in ("circle", "rect"):
+            raise ValueError("zone_type must be 'circle' or 'rect'.")
+
+        zone: dict = {
+            "zone_id": zone_id or f"KO-{uuid.uuid4().hex[:4].upper()}",
+            "type": zt,
+            "x": float(x),
+            "y": float(y),
+            "label": str(label),
+        }
+        if zt == "circle":
+            if radius_mm is None or radius_mm <= 0:
+                raise ValueError("Circle keep-out zone requires radius_mm > 0.")
+            zone["radius_mm"] = float(radius_mm)
+        else:
+            if w is None or h is None or w <= 0 or h <= 0:
+                raise ValueError("Rect keep-out zone requires w > 0 and h > 0.")
+            zone["w"] = float(w)
+            zone["h"] = float(h)
+
+        sheet = self.data.setdefault("formboard_sheet", copy.deepcopy(self.DEFAULT_FORMBOARD_SHEET))
+        sheet.setdefault("keepout_zones", []).append(zone)
+        return zone
+
+    def remove_keepout_zone(self, zone_id: str) -> bool:
+        """Removes a keep-out zone by zone_id."""
+        sheet = self.data.get("formboard_sheet")
+        if not sheet:
+            return False
+        orig_len = len(sheet.get("keepout_zones", []))
+        sheet["keepout_zones"] = [z for z in sheet.get("keepout_zones", []) if z.get("zone_id") != zone_id]
+        return len(sheet["keepout_zones"]) < orig_len
+
+    def get_formboard_safe_bounds(self) -> Dict[str, float]:
+        """Returns the safe working rectangle inside the board margins in world/formboard coordinates."""
+        sheet = self.data.get("formboard_sheet", self.DEFAULT_FORMBOARD_SHEET)
+        ox = sheet.get("origin_x", 0.0)
+        oy = sheet.get("origin_y", 0.0)
+        w = sheet.get("width_mm", 2440.0)
+        h = sheet.get("height_mm", 1220.0)
+        m = sheet.get("margins", {"top": 50.0, "right": 50.0, "bottom": 50.0, "left": 50.0})
+        return {
+            "min_x": ox + m.get("left", 0.0),
+            "min_y": oy + m.get("top", 0.0),
+            "max_x": ox + w - m.get("right", 0.0),
+            "max_y": oy + h - m.get("bottom", 0.0),
+        }
     def to_json(self) -> str:
         return json.dumps(self.data, indent=2)
+    def validate_project(self) -> List[Dict[str, Any]]:
+        """Runs non-blocking Design Rule Checks (DRC) across topology, wires,
+        twisted pairs, coverings, fixtures, bend geometry, and formboard bounds."""
+        issues: List[Dict[str, Any]] = []
+
+        def add_issue(
+            severity: str,
+            code: str,
+            category: str,
+            entity_id: str,
+            message: str,
+        ):
+            issues.append({
+                "severity": severity,  # "ERROR" | "WARNING"
+                "code": code,
+                "category": category,
+                "entity_id": entity_id,
+                "message": message,
+            })
+
+        nodes = self.data.get("nodes", [])
+        bundles = self.data.get("bundles", [])
+        wires = self.data.get("wires", [])
+        cables = self.data.get("cables", [])
+        twisted_pairs = self.data.get("twisted_pairs", [])
+
+        node_map = {n["node_id"]: n for n in nodes if "node_id" in n}
+        bundle_map = {b["bundle_id"]: b for b in bundles if "bundle_id" in b}
+        wire_map = {w["wire_id"]: w for w in wires if "wire_id" in w}
+
+        # --------------------------------------------------------------
+        # 1. NODES & FORMBOARD BOUNDS / KEEP-OUTS
+        # --------------------------------------------------------------
+        sheet = self.data.get("formboard_sheet") or {}
+        safe_bounds = self.get_formboard_safe_bounds() if hasattr(self, "get_formboard_safe_bounds") else None
+        keepouts = sheet.get("keepout_zones", []) if isinstance(sheet, dict) else []
+
+        seen_refs: Dict[str, str] = {}
+        for node in nodes:
+            nid = node.get("node_id", "<unknown>")
+            ref = (node.get("ref_designator") or "").strip()
+            if ref:
+                if ref in seen_refs:
+                    add_issue("WARNING", "DUP_REF_DES", "TOPOLOGY", nid, f"Duplicate ref_designator '{ref}'.")
+                else:
+                    seen_refs[ref] = nid
+
+            orient = node.get("orientation", "front")
+            if orient not in self.VALID_ORIENTATIONS:
+                add_issue("ERROR", "BAD_ORIENTATION", "NODE", nid, f"Invalid orientation '{orient}'.")
+
+            # Cavity / pin uniqueness
+            seen_cavs = set()
+            for pin in node.get("pins", []):
+                cav = pin.get("cavity_id")
+                if cav in seen_cavs:
+                    add_issue("ERROR", "DUP_CAVITY", "NODE", nid, f"Duplicate cavity_id '{cav}'.")
+                seen_cavs.add(cav)
+
+            # Formboard bounds & keep-out checks
+            pos_fb = node.get("position_fb") or node.get("position_2d") or {}
+            fx, fy = float(pos_fb.get("x", 0.0)), float(pos_fb.get("y", 0.0))
+
+            if safe_bounds and sheet.get("visible", True):
+                if not (
+                    safe_bounds["min_x"] <= fx <= safe_bounds["max_x"]
+                    and safe_bounds["min_y"] <= fy <= safe_bounds["max_y"]
+                ):
+                    add_issue(
+                        "WARNING",
+                        "NODE_OUT_OF_BOUNDS",
+                        "FORMBOARD",
+                        nid,
+                        f"Node '{ref or nid}' ({fx:.1f}, {fy:.1f}) is outside formboard safe margins.",
+                    )
+
+            for ko in keepouts:
+                if self._point_in_keepout(fx, fy, ko):
+                    add_issue(
+                        "WARNING",
+                        "NODE_IN_KEEPOUT",
+                        "FORMBOARD",
+                        nid,
+                        f"Node '{ref or nid}' overlaps keep-out '{ko.get('label') or ko.get('zone_id')}'.",
+                    )
+
+        # --------------------------------------------------------------
+        # 2. BUNDLES, COVERINGS, FIXTURES & BEND WAYPOINTS
+        # --------------------------------------------------------------
+        for b in bundles:
+            bid = b.get("bundle_id", "<unknown>")
+            u, v = b.get("start_node_id"), b.get("end_node_id")
+            length_mm = float(b.get("length_mm", 0.0))
+
+            if u == v:
+                add_issue("ERROR", "SELF_LOOP_BUNDLE", "TOPOLOGY", bid, f"Bundle loops on node '{u}'.")
+            if u not in node_map:
+                add_issue("ERROR", "MISSING_START_NODE", "TOPOLOGY", bid, f"Missing start_node_id '{u}'.")
+            if v not in node_map:
+                add_issue("ERROR", "MISSING_END_NODE", "TOPOLOGY", bid, f"Missing end_node_id '{v}'.")
+            if length_mm <= 0.0:
+                add_issue("WARNING", "ZERO_LENGTH_BUNDLE", "MANUFACTURING", bid, "Bundle length_mm is <= 0.")
+
+            # Tolerance table coverage check (if present)
+            if length_mm > 0.0 and hasattr(self, "get_tolerance_for_length"):
+                if self.get_tolerance_for_length(length_mm) is None:
+                    add_issue("WARNING", "NO_TOLERANCE_TIER", "TOLERANCE", bid, f"No tolerance rule for {length_mm} mm.")
+
+            # Coverings (all 4 modes)
+            for cov in b.get("coverings", []):
+                cid = cov.get("covering_id", "<cov>")
+                mode = (cov.get("mode") or "RATIO").upper()
+                if mode not in self.VALID_COVERING_MODES:
+                    add_issue("ERROR", "BAD_COV_MODE", "COVERING", cid, f"Invalid covering mode '{mode}' on {bid}.")
+                    continue
+
+                if mode != "RATIO":
+                    anchor = cov.get("anchor_node_id")
+                    if anchor not in (u, v):
+                        add_issue(
+                            "ERROR",
+                            "BAD_COV_ANCHOR",
+                            "COVERING",
+                            cid,
+                            f"Covering anchor '{anchor}' not on bundle {bid}.",
+                        )
+
+                if hasattr(self, "resolve_covering_span") and length_mm > 0.0:
+                    span = self.resolve_covering_span(b, cov)
+                    if span["start_mm"] < 0.0 or span["end_mm"] > length_mm + 1e-6:
+                        add_issue(
+                            "WARNING",
+                            "COV_EXCEEDS_BUNDLE",
+                            "COVERING",
+                            cid,
+                            f"Covering span [{span['start_mm']}, {span['end_mm']}] exceeds {bid} ({length_mm} mm).",
+                        )
+                    if span["length_mm"] <= 0.0:
+                        add_issue("WARNING", "ZERO_LEN_COVERING", "COVERING", cid, f"Covering has <= 0 length on {bid}.")
+
+            # Fixtures & tolerance stack-up
+            for fx in b.get("fixtures", []):
+                fid = fx.get("fixture_id", "<fix>")
+                anchor = fx.get("anchor_node_id")
+                offset = float(fx.get("offset_mm", 0.0))
+                tol_p = float(fx.get("tol_plus_mm", 0.0))
+                tol_m = float(fx.get("tol_minus_mm", 0.0))
+                orient = fx.get("orientation", "front")
+
+                if anchor not in (u, v):
+                    add_issue("ERROR", "BAD_FIX_ANCHOR", "FIXTURE", fid, f"Fixture anchor '{anchor}' not on {bid}.")
+                if orient not in self.VALID_ORIENTATIONS:
+                    add_issue("ERROR", "BAD_FIX_ORIENTATION", "FIXTURE", fid, f"Invalid fixture orientation '{orient}'.")
+                if offset < 0.0 or (length_mm > 0.0 and offset > length_mm):
+                    add_issue(
+                        "WARNING",
+                        "FIX_OUT_OF_SPAN",
+                        "FIXTURE",
+                        fid,
+                        f"Fixture offset {offset} mm outside {bid} ({length_mm} mm).",
+                    )
+                if tol_p < 0.0 or tol_m < 0.0:
+                    add_issue("WARNING", "NEG_FIX_TOL", "FIXTURE", fid, f"Negative fixture tolerance on {fid}.")
+                if length_mm > 0.0 and (offset + tol_p > length_mm or offset - tol_m < 0.0):
+                    add_issue(
+                        "WARNING",
+                        "FIX_TOL_STACK_OVERFLOW",
+                        "TOLERANCE",
+                        fid,
+                        f"Fixture tolerance stack [{offset - tol_m:.1f}, {offset + tol_p:.1f}] exceeds {bid}.",
+                    )
+
+            # Formboard bend waypoints vs. nominal length & bounds
+            wps = b.get("fb_waypoints", [])
+            if wps and hasattr(self, "get_bundle_fb_polyline_length") and length_mm > 0.0:
+                poly_len = self.get_bundle_fb_polyline_length(bid)
+                delta = abs(poly_len - length_mm)
+                if delta > 1.0:
+                    add_issue(
+                        "WARNING",
+                        "BEND_LENGTH_MISMATCH",
+                        "FORMBOARD",
+                        bid,
+                        f"Folded length {poly_len:.1f} mm differs from length_mm {length_mm:.1f} mm (Δ={delta:.1f}).",
+                    )
+
+            if safe_bounds and sheet.get("visible", True):
+                for idx, wp in enumerate(wps):
+                    wx, wy = float(wp.get("x", 0.0)), float(wp.get("y", 0.0))
+                    if not (
+                        safe_bounds["min_x"] <= wx <= safe_bounds["max_x"]
+                        and safe_bounds["min_y"] <= wy <= safe_bounds["max_y"]
+                    ):
+                        add_issue(
+                            "WARNING",
+                            "WAYPOINT_OUT_OF_BOUNDS",
+                            "FORMBOARD",
+                            bid,
+                            f"Waypoint #{idx} on {bid} is outside formboard safe margins.",
+                        )
+                    for ko in keepouts:
+                        if self._point_in_keepout(wx, wy, ko):
+                            add_issue(
+                                "WARNING",
+                                "WAYPOINT_IN_KEEPOUT",
+                                "FORMBOARD",
+                                bid,
+                                f"Waypoint #{idx} on {bid} overlaps keep-out '{ko.get('label') or ko.get('zone_id')}'.",
+                            )
+
+        # --------------------------------------------------------------
+        # 3. WIRES, ROUTES & SIGNAL CONSISTENCY
+        # --------------------------------------------------------------
+        for w in wires:
+            wid = w.get("wire_id", "<unknown>")
+            eps = w.get("endpoints", [])
+            routed = w.get("routed_bundle_ids", [])
+
+            if len(eps) < 2:
+                add_issue("ERROR", "INCOMPLETE_WIRE_EPS", "SIGNAL", wid, "Wire has fewer than 2 endpoints.")
+                continue
+
+            ep_nodes = [ep.get("node_id") for ep in eps]
+            for ep in eps:
+                nid = ep.get("node_id")
+                cav = ep.get("cavity_id")
+                node = node_map.get(nid)
+                if not node:
+                    add_issue("ERROR", "MISSING_EP_NODE", "SIGNAL", wid, f"Endpoint references missing node '{nid}'.")
+                    continue
+                if cav is not None:
+                    pin = next((p for p in node.get("pins", []) if p.get("cavity_id") == cav), None)
+                    if pin is None:
+                        add_issue("WARNING", "MISSING_CAVITY", "SIGNAL", wid, f"Cavity '{cav}' not found on '{nid}'.")
+                    elif pin.get("signal_name") and w.get("signal_name") and pin["signal_name"] != w["signal_name"]:
+                        add_issue(
+                            "WARNING",
+                            "SIGNAL_MISMATCH",
+                            "SIGNAL",
+                            wid,
+                            f"Wire signal '{w['signal_name']}' != pin '{pin['signal_name']}' at {nid}:{cav}.",
+                        )
+
+            # Route continuity
+            missing_bundles = [bid for bid in routed if bid not in bundle_map]
+            if missing_bundles:
+                add_issue("ERROR", "BROKEN_ROUTE_REF", "ROUTING", wid, f"Missing bundles in route: {missing_bundles}.")
+            elif ep_nodes[0] != ep_nodes[-1]:
+                if not routed:
+                    add_issue("ERROR", "UNROUTED_WIRE", "ROUTING", wid, "Wire has no routed_bundle_ids.")
+                else:
+                    # Verify adjacent bundles share a node and connect endpoints
+                    active_nodes = {bundle_map[routed[0]]["start_node_id"], bundle_map[routed[0]]["end_node_id"]}
+                    disconnected = False
+                    for i in range(len(routed) - 1):
+                        b_curr = bundle_map[routed[i]]
+                        b_next = bundle_map[routed[i + 1]]
+                        curr_ends = {b_curr["start_node_id"], b_curr["end_node_id"]}
+                        next_ends = {b_next["start_node_id"], b_next["end_node_id"]}
+                        if not (curr_ends & next_ends):
+                            disconnected = True
+                            break
+                        active_nodes |= next_ends
+                    if disconnected:
+                        add_issue("ERROR", "DISCONNECTED_ROUTE", "ROUTING", wid, "Adjacent bundles in route do not meet.")
+                    elif not (set(ep_nodes) <= active_nodes):
+                        add_issue("ERROR", "ROUTE_ENDPOINT_MISMATCH", "ROUTING", wid, "Route does not reach endpoints.")
+
+        # --------------------------------------------------------------
+        # 4. TWISTED PAIRS & COMPOSITE CABLES
+        # --------------------------------------------------------------
+        for tp in twisted_pairs:
+            tpid = tp.get("pair_id", "<tp>")
+            w_ids = tp.get("wire_ids", [])
+            if len(w_ids) != 2:
+                add_issue("ERROR", "INVALID_TP_COUNT", "CABLE", tpid, "Twisted pair must reference exactly 2 wires.")
+                continue
+            w1, w2 = wire_map.get(w_ids[0]), wire_map.get(w_ids[1])
+            if not w1 or not w2:
+                add_issue("ERROR", "MISSING_TP_WIRE", "CABLE", tpid, "Twisted pair references missing wire_id.")
+                continue
+            if w1.get("routed_bundle_ids") != w2.get("routed_bundle_ids"):
+                add_issue("WARNING", "TP_ROUTE_DIVERGED", "ROUTING", tpid, "Twisted pair wires follow different routes.")
+
+        for c in cables:
+            cid = c.get("cable_id", "<cable>")
+            if c.get("has_shield") and not c.get("drain_wire_connected", True):
+                add_issue("WARNING", "UNTERMINATED_DRAIN", "CABLE", cid, "Shielded cable drain wire is not connected.")
+            for bid in c.get("routed_bundle_ids", []):
+                if bid not in bundle_map:
+                    add_issue("ERROR", "CABLE_MISSING_BUNDLE", "ROUTING", cid, f"Missing bundle '{bid}' in cable route.")
+
+        return issues
+
+    @staticmethod
+    def _point_in_keepout(x: float, y: float, zone: Dict[str, Any]) -> bool:
+        zt = (zone.get("type") or "").lower()
+        if zt == "circle":
+            zx, zy = float(zone.get("x", 0.0)), float(zone.get("y", 0.0))
+            r = float(zone.get("radius_mm", 0.0))
+            return math.hypot(x - zx, y - zy) <= r
+        if zt == "rect":
+            zx, zy = float(zone.get("x", 0.0)), float(zone.get("y", 0.0))
+            zw, zh = float(zone.get("w", 0.0)), float(zone.get("h", 0.0))
+            return (zx <= x <= zx + zw) and (zy <= y <= zy + zh)
+        return False
