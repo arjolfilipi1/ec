@@ -23,7 +23,7 @@ class HarnessProjectModel:
         '2500x1200':(2500.0,1200.0)
     }
     DEFAULT_FORMBOARD_SHEET = {
-        "preset_name": "2500x300",
+        "preset_name": "2500x600",
         "width_mm": 2500.0,
         "height_mm": 600.0,
         "origin_x": 0.0,
@@ -1528,8 +1528,8 @@ class HarnessProjectModel:
         sheet = self.data.get("formboard_sheet", self.DEFAULT_FORMBOARD_SHEET)
         ox = sheet.get("origin_x", 0.0)
         oy = sheet.get("origin_y", 0.0)
-        w = sheet.get("width_mm", 2440.0)
-        h = sheet.get("height_mm", 1220.0)
+        w = sheet.get("width_mm", 2500.0)
+        h = sheet.get("height_mm", 600.0)
         m = sheet.get("margins", {"top": 50.0, "right": 50.0, "bottom": 50.0, "left": 50.0})
         return {
             "min_x": ox + m.get("left", 0.0),

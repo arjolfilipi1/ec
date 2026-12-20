@@ -1,11 +1,12 @@
+import bisect
 import math
 from copy import deepcopy
 from typing import Dict, List, Optional, Set, Tuple
 
 from PyQt5.QtCore import QPointF, Qt,QRectF, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QPainterPath, QPen,QBrush
+from PyQt5.QtGui import QColor, QFont, QPainterPath, QPainterPathStroker, QPen,QBrush
 from PyQt5.QtWidgets import (QApplication, QGraphicsItem, QGraphicsEllipseItem, QGraphicsPathItem,QMenu,QInputDialog,QGraphicsEllipseItem,
-    QGraphicsItemGroup,QGraphicsLineItem,    QGraphicsSimpleTextItem,)
+    QGraphicsItemGroup,QGraphicsLineItem,    QGraphicsSimpleTextItem,QStyle)
 
 from commands.harness_commands import MergeCommand
 from ui.cad_canvas import HarnessCADCanvas, NodeGraphicsItem, JunctionGraphicsItem, BundleGraphicsItem
@@ -139,9 +140,396 @@ class FormboardJunctionItem(JunctionGraphicsItem):
         return
 
 
+Wp = Tuple[float, float, float]   # waypoint x, y, bend radius (scene units)
+
+
+# ------------------------------------------------------------------ waypoint geometry
+def bend_info(p_prev: Point, p_curr: Point, p_next: Point, radius: float) -> Optional[dict]:
+    """Circular fillet at p_curr. Mirrors HarnessProjectModel.get_bundle_fb_polyline_length,
+    including clamping the tangent length to half of the shorter adjacent leg."""
+    if radius <= 0.0:
+        return None
+    v1x, v1y = p_prev[0] - p_curr[0], p_prev[1] - p_curr[1]
+    v2x, v2y = p_next[0] - p_curr[0], p_next[1] - p_curr[1]
+    l1, l2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+    if l1 == 0.0 or l2 == 0.0:
+        return None
+    cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+    interior = math.acos(cos_a)
+    defl = math.pi - interior
+    if defl <= 1e-4 or interior <= 1e-4:
+        return None
+    r = radius
+    tangent = r * math.tan(defl / 2.0)
+    max_t = min(l1, l2) * 0.5
+    if tangent > max_t:
+        r = max_t / math.tan(defl / 2.0)
+        tangent = max_t
+    u1 = (v1x / l1, v1y / l1)
+    u2 = (v2x / l2, v2y / l2)
+    t1 = (p_curr[0] + u1[0] * tangent, p_curr[1] + u1[1] * tangent)
+    t2 = (p_curr[0] + u2[0] * tangent, p_curr[1] + u2[1] * tangent)
+    bx, by = u1[0] + u2[0], u1[1] + u2[1]
+    bl = math.hypot(bx, by)
+    if bl < 1e-9:
+        return None
+    dist_c = r / math.sin(interior / 2.0)
+    center = (p_curr[0] + bx / bl * dist_c, p_curr[1] + by / bl * dist_c)
+    a0 = math.atan2(t1[1] - center[1], t1[0] - center[0])
+    a1 = math.atan2(t2[1] - center[1], t2[0] - center[0])
+    sweep = (a1 - a0 + math.pi) % (2.0 * math.pi) - math.pi
+    return {"tangent": tangent, "radius": r, "arc": r * defl, "t1": t1, "t2": t2,
+            "center": center, "a0": a0, "sweep": sweep}
+
+
+def folded_length(points: List[Point], radii: List[float]) -> float:
+    """Length of the bundle path: straight legs, with each rounded bend replacing 2*tangent by its arc.
+    radii[i] belongs to interior vertex points[i + 1]."""
+    total = 0.0
+    for i in range(len(points) - 1):
+        total += math.hypot(points[i + 1][0] - points[i][0], points[i + 1][1] - points[i][1])
+    for i, r in enumerate(radii):
+        info = bend_info(points[i], points[i + 1], points[i + 2], r)
+        if info is not None:
+            total += info["arc"] - 2.0 * info["tangent"]
+    return total
+def compute_min_bend_radius(bundle_data: dict, default_diameter_mm: float = 8.0) -> float:
+    """Estimates the minimum allowed bend radius (mm) from bundle diameter and coverings."""
+    # Use explicit diameter if stored on the bundle, otherwise fall back to a sensible default
+    dia_mm = float(
+        bundle_data.get("outer_diameter_mm")
+        or bundle_data.get("diameter_mm")
+        or default_diameter_mm
+    )
+
+    # Industry rule-of-thumb multipliers relative to outer diameter
+    multiplier = 2.0  # bare / taped bundle
+    for cov in bundle_data.get("coverings", []):
+        part = (cov.get("part_number") or cov.get("covering_part_number") or "").upper()
+        if "CORR" in part:
+            multiplier = max(multiplier, 3.0)
+        elif "SLV" in part or "PVC" in part:
+            multiplier = max(multiplier, 2.5)
+
+    # Allow an explicit per-bundle override if present in the model
+    if bundle_data.get("min_bend_radius_mm") is not None:
+        return float(bundle_data["min_bend_radius_mm"])
+
+    return round(dia_mm * multiplier, 1)
+
+def sample_path(points: List[Point], radii: List[float], arc_step: float = 3.0) -> List[Point]:
+    """Polyline approximation of the rounded path (arcs sampled every ~arc_step units)."""
+    out: List[Point] = [points[0]]
+    for i in range(1, len(points) - 1):
+        info = bend_info(points[i - 1], points[i], points[i + 1], radii[i - 1])
+        if info is None:
+            out.append(points[i])
+            continue
+        out.append(info["t1"])
+        n = max(2, int(math.ceil(abs(info["sweep"]) * info["radius"] / arc_step)))
+        cx, cy = info["center"]
+        for k in range(1, n):
+            a = info["a0"] + info["sweep"] * k / n
+            out.append((cx + info["radius"] * math.cos(a), cy + info["radius"] * math.sin(a)))
+        out.append(info["t2"])
+    out.append(points[-1])
+    dedup = [out[0]]
+    for p in out[1:]:
+        if math.hypot(p[0] - dedup[-1][0], p[1] - dedup[-1][1]) > 1e-9:
+            dedup.append(p)
+    return dedup if len(dedup) >= 2 else [out[0], out[-1]]
+
+
+def cumulative_lengths(pts: List[Point]) -> List[float]:
+    cum = [0.0]
+    for i in range(len(pts) - 1):
+        cum.append(cum[-1] + math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]))
+    return cum
+
+
+def locate_on_path(pts: List[Point], cum: List[float], dist: float) -> Tuple[Point, float]:
+    """Point and tangent angle (radians) at `dist` along the path."""
+    total = cum[-1]
+    if total <= 1e-9:
+        return pts[0], 0.0
+    d = max(0.0, min(total, dist))
+    i = max(0, min(len(pts) - 2, bisect.bisect_right(cum, d) - 1))
+    seg = cum[i + 1] - cum[i]
+    t = (d - cum[i]) / seg if seg > 1e-12 else 0.0
+    x = pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t
+    y = pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t
+    return (x, y), math.atan2(pts[i + 1][1] - pts[i][1], pts[i + 1][0] - pts[i][0])
+
+
+def sub_path(pts: List[Point], cum: List[float], d0: float, d1: float) -> List[Point]:
+    """The part of the path between distances d0 and d1."""
+    out = [locate_on_path(pts, cum, d0)[0]]
+    for i, c in enumerate(cum):
+        if d0 < c < d1:
+            out.append(pts[i])
+    out.append(locate_on_path(pts, cum, d1)[0])
+    return out
+
+
+def nearest_on_polyline(pts: List[Point], p: Point) -> Tuple[int, Point, float, float]:
+    """(segment index, closest point, distance along polyline, distance from p) of the nearest point."""
+    cum = cumulative_lengths(pts)
+    best = None
+    for i in range(len(pts) - 1):
+        ax, ay = pts[i]
+        bx, by = pts[i + 1]
+        dx, dy = bx - ax, by - ay
+        seg2 = dx * dx + dy * dy
+        t = 0.0 if seg2 < 1e-12 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / seg2))
+        qx, qy = ax + dx * t, ay + dy * t
+        dist = math.hypot(p[0] - qx, p[1] - qy)
+        if best is None or dist < best[3]:
+            best = (i, (qx, qy), cum[i] + t * math.sqrt(seg2), dist)
+    return best
+
+
+class WaypointHandleItem(QGraphicsEllipseItem):
+    """Draggable marker for one formboard bend (waypoint) of a bundle."""
+
+    RADIUS = 7.0
+
+    def __init__(self, bundle_id: str, index: int, x: float, y: float, canvas_ref):
+        super().__init__(-self.RADIUS, -self.RADIUS, 2 * self.RADIUS, 2 * self.RADIUS)
+        self.bundle_id = bundle_id
+        self.index = index
+        self.canvas_ref = canvas_ref
+        self._dragging = False
+        self._syncing = False
+        self.setPos(x, y)
+        self.setZValue(50)
+        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setPen(QPen(QColor(211, 84, 0), 2))
+        self.setBrush(QBrush(QColor(243, 156, 18)))
+        self.setToolTip(f"{bundle_id} bend #{index + 1}")
+
+    def itemChange(self, change, value):
+        if not self._syncing and self.scene() and self.canvas_ref:
+            if change == QGraphicsItem.ItemPositionChange:
+                value = self.canvas_ref.constrain_waypoint_position(self.bundle_id, self.index, value)
+            elif change == QGraphicsItem.ItemPositionHasChanged:
+                self.canvas_ref.on_waypoint_moved(self.bundle_id)
+        return super().itemChange(change, value)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.canvas_ref:
+            self._dragging = True
+            self.canvas_ref.begin_waypoint_drag(self.bundle_id)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._rotate_state is not None:
+            self._commit_junction_rotate()
+            event.accept()
+            return
+
+        start_positions = dict(getattr(self, "active_dragging_nodes", {}) or {})
+        self.active_dragging_nodes = {}
+        bend_pending = self._wp_drag_bundle is not None
+        super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton and bend_pending:
+            self._commit_waypoint_drag()
+            return
+        if event.button() == Qt.LeftButton and start_positions:
+            self._commit_formboard_move(start_positions)
+    def contextMenuEvent(self, event):
+        if not self.canvas_ref:
+            return
+        menu = QMenu()
+        radius_act = menu.addAction("Bend Radius...")
+        remove_act = menu.addAction("Remove Bend")
+        chosen = menu.exec_(event.screenPos())
+        if chosen == radius_act:
+            self.canvas_ref.prompt_waypoint_radius(self.bundle_id, self.index)
+        elif chosen == remove_act:
+            self.canvas_ref.remove_waypoint(self.bundle_id, self.index)
+        event.accept()
+    def set_drc_status(self, is_violation: bool, actual_r: float = 0.0, min_r: float = 0.0, unit_lbl: str = "mm"):
+        """Updates handle color and tooltip to reflect minimum bend-radius compliance."""
+        if is_violation:
+            self.setPen(QPen(QColor(192, 57, 43), 2.5))
+            self.setBrush(QBrush(QColor(231, 76, 60)))
+            self.setToolTip(
+                f"{self.bundle_id} bend #{self.index + 1} — "
+                f"LOW RADIUS: R={actual_r:.1f} {unit_lbl} (min {min_r:.1f} {unit_lbl})"
+            )
+        else:
+            self.setPen(QPen(QColor(211, 84, 0), 2.0))
+            self.setBrush(QBrush(QColor(243, 156, 18)))
+            r_txt = f"R={actual_r:.1f} {unit_lbl}" if actual_r > 0 else "sharp corner"
+            self.setToolTip(f"{self.bundle_id} bend #{self.index + 1} ({r_txt})")
+
+    
+
+class FormboardBundleItem(BundleGraphicsItem):
+    """Bundle drawn through its formboard waypoints, with rounded bends.
+
+    The base item is a straight line. Here the chord is still kept in line() for code that reads it,
+    but painting, hit-testing, the length label, fixtures and coverings all follow the bent path.
+    """
+
+    HIT_WIDTH = 18.0
+    _path = None
+    _control: List[Point] = []
+    _path_pts: List[Point] = []
+    _path_cum: List[float] = [0.0]
+    path_length = 0.0
+    _ctx_pos = None
+    _bend_callouts: List[dict] = []
+    def boundingRect(self) -> QRectF:
+        if self._path is None:
+            return super().boundingRect()
+        rect = self._path.boundingRect().adjusted(-14.0, -24.0, 14.0, 24.0)
+        if getattr(self, "label_item", None):
+            rect = rect.united(self.label_item.mapRectToParent(self.label_item.boundingRect()).adjusted(-4.0, -4.0, 4.0, 4.0))
+        return rect
+
+    def shape(self) -> QPainterPath:
+        if self._path is None:
+            return super().shape()
+        stroker = QPainterPathStroker()
+        stroker.setWidth(self.HIT_WIDTH)
+        stroker.setCapStyle(Qt.RoundCap)
+        stroker.setJoinStyle(Qt.RoundJoin)
+        return stroker.createStroke(self._path)
+
+    def contextMenuEvent(self, event):
+        self._ctx_pos = event.scenePos()      # lets the canvas insert a bend where the user clicked
+        super().contextMenuEvent(event)
+
+    def _add_fixture(self, scene_pos):
+        """Base code projects the click onto the straight chord; map the click's distance along the bent path instead."""
+        if self._path_pts and len(self._path_pts) > 1 and self._path_cum[-1] > 1e-6:
+            _i, _q, along, _d = nearest_on_polyline(self._path_pts, (scene_pos.x(), scene_pos.y()))
+            t = max(0.0, min(1.0, along / self._path_cum[-1]))
+            line = self.line()
+            scene_pos = QPointF(line.x1() + (line.x2() - line.x1()) * t, line.y1() + (line.y2() - line.y1()) * t)
+        super()._add_fixture(scene_pos)
+
+    # ---------------------------------------------------------------- painting
+    def paint(self, painter, option, widget=None):
+        option.state &= ~QStyle.State_Selected
+        path = self._path
+        if path is None:
+            return super().paint(painter, option, widget)
+        painter.setBrush(Qt.NoBrush)
+
+        if self.isSelected():
+            painter.setPen(QPen(QColor(41, 128, 185), 18, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
+        elif self._is_hovered:
+            painter.setPen(QPen(QColor(93, 173, 226, 150), 16, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.drawPath(path)
+
+        painter.setPen(self.base_pen)
+        painter.drawPath(path)
+
+        model = getattr(self.canvas_ref, "current_project", None)
+        total = self._path_cum[-1]
+        for cov in self.bundle_data.get("coverings", []):
+            if model and hasattr(model, "resolve_covering_span"):
+                span = model.resolve_covering_span(self.bundle_data, cov)
+                s = max(0.0, min(1.0, float(span.get("start_ratio", 0.0))))
+                e = max(0.0, min(1.0, float(span.get("end_ratio", 1.0))))
+            else:
+                s = max(0.0, min(1.0, float(cov.get("start_ratio", 0.0))))
+                e = max(0.0, min(1.0, float(cov.get("end_ratio", 1.0))))
+            if e <= s:
+                continue
+            pts = sub_path(self._path_pts, self._path_cum, s * total, e * total)
+            if len(pts) < 2:
+                continue
+            sub = QPainterPath(QPointF(*pts[0]))
+            for p in pts[1:]:
+                sub.lineTo(QPointF(*p))
+            painter.setPen(self._get_covering_pen(cov))
+            painter.drawPath(sub)
+
+    # ---------------------------------------------------------------- geometry
+    def update_endpoints(self, p1: QPointF, p2: QPointF, debug_labels: bool = False):
+        self.prepareGeometryChange()
+        self.setLine(p1.x(), p1.y(), p2.x(), p2.y())
+        self.angle_deg = math.degrees(math.atan2(p2.y() - p1.y(), p2.x() - p1.x()))
+
+        wps: List[Wp] = []
+        if self.canvas_ref is not None and hasattr(self.canvas_ref, "bundle_waypoints"):
+            wps = self.canvas_ref.bundle_waypoints(self.bundle_id)
+        self._control = [(p1.x(), p1.y())] + [(w[0], w[1]) for w in wps] + [(p2.x(), p2.y())]
+        radii = [w[2] for w in wps]
+        self._path_pts = sample_path(self._control, radii)
+        self._path_cum = cumulative_lengths(self._path_pts)
+        self.path_length = folded_length(self._control, radii)
+
+        path = QPainterPath(QPointF(*self._path_pts[0]))
+        for p in self._path_pts[1:]:
+            path.lineTo(QPointF(*p))
+        self._path = path
+
+        self._place_label()
+        self._place_fixtures()
+        self.update()
+
+    def _place_label(self):
+        total = self._path_cum[-1]
+        mid, ang = locate_on_path(self._path_pts, self._path_cum, total / 2.0)
+        rect = self.label_item.boundingRect()
+        self.label_item.setTransformOriginPoint(rect.center())
+        if total > 1e-3:
+            label_angle = math.degrees(ang)
+            if label_angle > 90.0:
+                label_angle -= 180.0
+            elif label_angle < -90.0:
+                label_angle += 180.0
+            self.label_item.setRotation(label_angle)
+            nx, ny = -math.sin(ang), math.cos(ang)
+            self.label_item.setPos(
+                mid[0] + nx * 14.0 - rect.width() / 2.0,
+                mid[1] + ny * 14.0 - rect.height() / 2.0,
+            )
+        else:
+            self.label_item.setRotation(0.0)
+            self.label_item.setPos(mid[0] - rect.width() / 2.0, mid[1] - 14.0 - rect.height() / 2.0)
+
+    def _place_fixtures(self):
+        """Fixtures sit at their share of the path length; their dimension callout follows the local tangent."""
+        total = self._path_cum[-1]
+        total_mm = float(self.bundle_data.get("length_mm", 0.0))
+        end_id = self.bundle_data.get("end_node_id")
+        placed_rects = []
+        tier_step, max_tiers = 20.0, 8
+        for f_item in self.fixture_items:
+            offset_mm = float(f_item.fixture_data.get("offset_mm", 0.0))
+            ratio = max(0.0, min(1.0, offset_mm / total_mm)) if total_mm > 0 else 0.5
+            if f_item.fixture_data.get("anchor_node_id") == end_id:
+                ratio = 1.0 - ratio
+            point, ang = locate_on_path(self._path_pts, self._path_cum, ratio * total)
+            span = max(total, 1.0)
+            ux, uy = math.cos(ang), math.sin(ang)
+            # Virtual straight segment through the fixture, so the base item's maths lands it on the path
+            p1v = QPointF(point[0] - ux * ratio * span, point[1] - uy * ratio * span)
+            p2v = QPointF(point[0] + ux * (1.0 - ratio) * span, point[1] + uy * (1.0 - ratio) * span)
+
+            tier_offset = 0.0
+            f_item.update_transform(p1v, p2v, tier_offset=tier_offset)
+            candidate = f_item.get_dimension_scene_rect()
+            for _ in range(max_tiers):
+                if not any(candidate.intersects(prev) for prev in placed_rects):
+                    break
+                tier_offset += tier_step
+                f_item.update_transform(p1v, p2v, tier_offset=tier_offset)
+                candidate = f_item.get_dimension_scene_rect()
+            placed_rects.append(candidate)
+
+
 class _DragContext:
     """Everything needed to evaluate branch lengths while one node is dragged."""
-    __slots__ = ("node_id", "centers", "nodes", "first_bundle", "targets", "constraints")
+    __slots__ = ("node_id", "centers", "nodes", "first_bundle", "targets", "constraints", "wp", "wp_var")
 
     def __init__(self, node_id, centers, nodes, first_bundle):
         self.node_id = node_id
@@ -150,6 +538,8 @@ class _DragContext:
         self.first_bundle: dict = first_bundle
         self.targets: Dict[str, float] = {}
         self.constraints: List[dict] = []
+        self.wp: Dict[str, List[Wp]] = {}                    # bundle_id -> waypoints at the trial layout
+        self.wp_var: Optional[Tuple[str, int]] = None        # (bundle_id, index) when a waypoint is the variable
 
 
 class FormboardCADCanvas(HarnessCADCanvas):
@@ -163,6 +553,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
 
     formboardNodesMoved = pyqtSignal(dict)   # {node_id: {"x": .., "y": ..}} after a committed drag
     dragBlocked = pyqtSignal(str)            # reason a drag could not follow the cursor
+    branchLabelHovered = pyqtSignal(str, bool)   # (bundle_id, entered) when the mouse enters/leaves a branch label
 
     LENGTH_TOLERANCE = 0.1        # a branch counts as 1:1 within one label decimal
     SOLVE_TOLERANCE = 0.01        # solver converges well inside LENGTH_TOLERANCE
@@ -179,10 +570,34 @@ class FormboardCADCanvas(HarnessCADCanvas):
         self._drag_block_notified = False
         self._rotate_state = None
         self._rotate_overlay = None
+        self.branch_labels: Dict[str, object] = {}   # bundle_id -> BranchLabelItem, rebuilt on every load
+        self.waypoint_items: Dict[Tuple[str, int], WaypointHandleItem] = {}   # (bundle_id, index) -> handle
+        self._bundles_by_id: Dict[str, dict] = {}
+        self._wp_override: Dict[str, List[Wp]] = {}   # waypoints being moved with a dragged/rotated branch, not yet saved
+        self._wp_snapshot = None
+        self._wp_drag_bundle: Optional[str] = None
+        self._syncing_handles = False
 
     # ------------------------------------------------------------------ loading
+    @staticmethod
+    def _fb_position(node: dict) -> dict:
+        """Formboard position of a node: the model's `position_fb`, falling back to older keys."""
+        return (
+            node.get("position_fb")
+            or node.get("formboard_position_2d")
+            or node.get("position_2d", {"x": 0, "y": 0})
+        )
+
+    def _store_fb_position(self, node: dict, x: float, y: float):
+        model = self.current_project
+        if "position_fb" in node and hasattr(model, "update_node_position"):
+            model.update_node_position(node["node_id"], x, y, is_formboard=True)
+        else:
+            node["position_fb"] = {"x": float(x), "y": float(y)}
+        node.pop("formboard_position_2d", None)
+
     def load_topology(self, current_project):
-        """Loads nodes using formboard_position_2d while sharing bundles, lengths, and fixtures."""
+        """Loads nodes at their formboard positions; bundles are drawn through their bend waypoints."""
         self._clear_rotate_overlay()
         self._cleanup_transient_ui()
         self.current_project = current_project
@@ -191,13 +606,18 @@ class FormboardCADCanvas(HarnessCADCanvas):
         self.bundle_items.clear()
         self.wire_items.clear()
         self.table_items.clear()
+        self.branch_labels.clear()
+        self.waypoint_items.clear()
+        self._wp_override.clear()
+        self._wp_drag_bundle = None
         self.underlay_item = None
         data = current_project.data
         node_map = {n["node_id"]: n for n in data.get("nodes", [])}
+        self._bundles_by_id = {b["bundle_id"]: b for b in data.get("bundles", [])}
 
-        # 1. Place connectors & junctions at formboard_position_2d
+        # 1. Place connectors & junctions at their formboard positions
         for node in data.get("nodes", []):
-            fb_pos = node.get("formboard_position_2d") or node.get("position_2d", {"x": 0, "y": 0})
+            fb_pos = self._fb_position(node)
             x, y = fb_pos["x"], fb_pos["y"]
             n_id = node["node_id"]
             label_str = f"{node.get('ref_designator')}\n{node.get('part_number')}"
@@ -210,29 +630,30 @@ class FormboardCADCanvas(HarnessCADCanvas):
             self.scene.addItem(item)
             self.node_items[n_id] = item
 
-        # 2. Draw physical bundles & fixture dimensions between formboard positions
+        # 2. Draw physical bundles (through their waypoints) & fixture dimensions
         for bundle in data.get("bundles", []):
             b_id = bundle["bundle_id"]
             s_n = node_map.get(bundle["start_node_id"])
             e_n = node_map.get(bundle["end_node_id"])
             if s_n and e_n:
-                sp_d = s_n.get("formboard_position_2d") or s_n.get("position_2d", {"x": 0, "y": 0})
-                ep_d = e_n.get("formboard_position_2d") or e_n.get("position_2d", {"x": 0, "y": 0})
-                b_item = BundleGraphicsItem(
+                sp_d = self._fb_position(s_n)
+                ep_d = self._fb_position(e_n)
+                b_item = FormboardBundleItem(
                     b_id, QPointF(sp_d["x"], sp_d["y"]), QPointF(ep_d["x"], ep_d["y"]), bundle, self
                 )
                 self.scene.addItem(b_item)
                 self.bundle_items[b_id] = b_item
+                self.branch_labels[b_id] = b_item.label_item
 
+        self._rebuild_waypoint_handles()
         self.update_geometries()
-
     # ------------------------------------------------------ length mismatch label
     def update_geometries(self):
         super().update_geometries()
+        self._sync_waypoint_handles()
         self._refresh_length_labels()
-
     def _refresh_length_labels(self):
-        """Colors a branch label red when its drawn length is not 1:1 with the declared length."""
+        """Colors a branch label red when its drawn (folded) length is not 1:1 with the declared length."""
         if not self.current_project:
             return
         for bundle in self.current_project.data.get("bundles", []):
@@ -240,17 +661,297 @@ class FormboardCADCanvas(HarnessCADCanvas):
             if b_item is None or not hasattr(b_item, "label_item"):
                 continue
             declared = float(bundle.get("length_mm", 0.0)) * self.scene_units_per_length_unit
-            drawn = b_item.line().length()
-            mismatch = declared > 0.0 and abs(drawn - declared) > self.LENGTH_TOLERANCE
-            b_item.label_item.setDefaultTextColor(
-                self.LABEL_MISMATCH_COLOR if mismatch else self.LABEL_OK_COLOR
+            drawn = getattr(b_item, "path_length", None)
+            if drawn is None:
+                drawn = b_item.line().length()
+            b_item.label_item.set_length_info(declared, drawn, self.LENGTH_TOLERANCE)
+    def on_branch_label_hovered(self, label, entered: bool):
+        """Called by a BranchLabelItem when the mouse enters or leaves it."""
+        self.branchLabelHovered.emit(label.bundle_id, entered)
+
+    def debug_branch_labels(self) -> List[str]:
+        """One line per branch label, plus a warning for any label in the scene that is not the registered one."""
+        lines = [lbl.debug_info() for lbl in self.branch_labels.values()]
+        registered = {id(lbl) for lbl in self.branch_labels.values()}
+        for item in self.scene.items():
+            if type(item).__name__ == "BranchLabelItem" and id(item) not in registered:
+                lines.append("[BranchLabel] UNREGISTERED label in scene: " + item.debug_info())
+        return lines
+
+    # ------------------------------------------------------------- waypoints (bends)
+    def _model_waypoints(self, bundle: Optional[dict]) -> List[Wp]:
+        if not bundle:
+            return []
+        k = self.scene_units_per_length_unit
+        return [
+            (float(w.get("x", 0.0)), float(w.get("y", 0.0)), float(w.get("bend_radius_mm", 0.0)) * k)
+            for w in bundle.get("fb_waypoints", [])
+        ]
+
+    def bundle_waypoints(self, bundle_id: str) -> List[Wp]:
+        """Current waypoints of a bundle: unsaved overrides (branch being carried/rotated) win over the model."""
+        if bundle_id in self._wp_override:
+            return list(self._wp_override[bundle_id])
+        return self._model_waypoints(self._bundles_by_id.get(bundle_id))
+
+    def _rebuild_waypoint_handles(self):
+        self.waypoint_items.clear()
+        for bundle in self.current_project.data.get("bundles", []):
+            b_id = bundle["bundle_id"]
+            if b_id not in self.bundle_items:
+                continue
+            for i, (x, y, _r) in enumerate(self._model_waypoints(bundle)):
+                handle = WaypointHandleItem(b_id, i, x, y, self)
+                self.scene.addItem(handle)
+                self.waypoint_items[(b_id, i)] = handle
+
+    def _sync_waypoint_handles(self):
+        """Moves handles to the current waypoint positions (e.g. when their branch is carried along)."""
+        if self._syncing_handles:
+            return
+        self._syncing_handles = True
+        try:
+            for (b_id, i), handle in self.waypoint_items.items():
+                if handle._dragging:
+                    continue
+                wps = self.bundle_waypoints(b_id)
+                if i >= len(wps):
+                    continue
+                x, y, _r = wps[i]
+                if abs(handle.pos().x() - x) > 1e-6 or abs(handle.pos().y() - y) > 1e-6:
+                    handle._syncing = True
+                    try:
+                        handle.setPos(x, y)
+                    finally:
+                        handle._syncing = False
+        finally:
+            self._syncing_handles = False
+
+    def _store_waypoints(self, waypoints: Optional[Dict[str, List[Wp]]]):
+        """Writes waypoint positions (x, y) into the model, keeping each bend's radius."""
+        model = self.current_project
+        for bundle_id, wps in (waypoints or {}).items():
+            bundle = self._bundles_by_id.get(bundle_id) or self._find_bundle(bundle_id)
+            if not bundle:
+                continue
+            stored = bundle.get("fb_waypoints", [])
+            for i, (x, y, _r) in enumerate(wps):
+                if i >= len(stored):
+                    break
+                if hasattr(model, "update_bundle_waypoint"):
+                    model.update_bundle_waypoint(bundle_id, i, x=round(x, 3), y=round(y, 3))
+                else:
+                    stored[i]["x"], stored[i]["y"] = round(x, 3), round(y, 3)
+
+    def _apply_model_edit(self, description: str, mutate):
+        """Runs mutate(model) as one undoable step and reloads the view."""
+        model = self.current_project
+        if not model:
+            return
+        snapshot = deepcopy(model.data)
+        mutate(model)
+        new_data = deepcopy(model.data)
+        main_win = getattr(self, "main_window", None)
+        if main_win and hasattr(main_win, "undo_stack"):
+            main_win.undo_stack.push(
+                MergeCommand(model, snapshot, new_data, self.re_load_topology, description=description)
             )
+        self.re_load_topology()
+
+    def add_waypoint(self, bundle_id: str, scene_pos: Optional[QPointF]) -> bool:
+        """Inserts a bend on the bundle at the point of its path nearest to scene_pos (length unchanged)."""
+        b_item = self.bundle_items.get(bundle_id)
+        control = getattr(b_item, "_control", None) if b_item is not None else None
+        if not control or len(control) < 2 or scene_pos is None:
+            return False
+        seg, proj, _along, _dist = nearest_on_polyline(control, (scene_pos.x(), scene_pos.y()))
+        self._apply_model_edit(
+            f"Add Bend to {bundle_id}",
+            lambda m: m.add_bundle_waypoint(bundle_id, proj[0], proj[1], 0.0, seg),
+        )
+        return True
+
+    def remove_waypoint(self, bundle_id: str, index: int):
+        self._apply_model_edit(f"Remove Bend from {bundle_id}", lambda m: m.remove_bundle_waypoint(bundle_id, index))
+
+    def clear_waypoints(self, bundle_id: str):
+        self._apply_model_edit(f"Straighten {bundle_id}", lambda m: m.clear_bundle_waypoints(bundle_id))
+
+    def set_waypoint_radius(self, bundle_id: str, index: int, radius_mm: float):
+        self._apply_model_edit(
+            f"Set Bend Radius on {bundle_id}",
+            lambda m: m.update_bundle_waypoint(bundle_id, index, bend_radius_mm=radius_mm),
+        )
+
+    def prompt_waypoint_radius(self, bundle_id: str, index: int):
+        bundle = self._find_bundle(bundle_id)
+        stored = (bundle or {}).get("fb_waypoints", [])
+        if not (0 <= index < len(stored)):
+            return
+        val, ok = QInputDialog.getDouble(
+            self, "Bend Radius", "Radius (0 = sharp corner):",
+            value=float(stored[index].get("bend_radius_mm", 0.0)), min=0.0, max=10000.0, decimals=1,
+        )
+        if ok:
+            self.set_waypoint_radius(bundle_id, index, val)
+
+    # ---- dragging a bend: it may only sit where the folded length is exactly the declared length
+    def begin_waypoint_drag(self, bundle_id: str):
+        self._wp_snapshot = deepcopy(self.current_project.data)
+        self._wp_drag_bundle = bundle_id
+        self._drag_block_notified = False
+
+    def _build_waypoint_context(self, bundle_id: str, index: int) -> Optional[_DragContext]:
+        bundle = self._find_bundle(bundle_id)
+        ctx = self._layout_context()
+        wps = ctx.wp.get(bundle_id, [])
+        if bundle is None or bundle_id not in ctx.targets or not (0 <= index < len(wps)):
+            return None
+        ctx.wp_var = (bundle_id, index)
+        ctx.constraints = [bundle]
+
+        # A connector's box points along its end leg, so moving the first/last bend swings its anchor
+        # and with it the connector's other branches. Keep those 1:1 if they already are.
+        affected = []
+        if index == 0:
+            affected.append(bundle["start_node_id"])
+        if index == len(wps) - 1:
+            affected.append(bundle["end_node_id"])
+        for nid in affected:
+            it = self.node_items.get(nid)
+            if not (isinstance(it, NodeGraphicsItem) and not it.has_dxf):
+                continue
+            if ctx.first_bundle.get(nid, {}).get("bundle_id") != bundle_id:
+                continue
+            for b2 in self.current_project.data.get("bundles", []):
+                if b2["bundle_id"] == bundle_id or b2["bundle_id"] not in ctx.targets:
+                    continue
+                if nid in (b2["start_node_id"], b2["end_node_id"]) and abs(self._bundle_gap(ctx, b2)) <= self.LENGTH_TOLERANCE:
+                    ctx.constraints.append(b2)
+        return ctx
+
+    def constrain_waypoint_position(self, bundle_id: str, index: int, proposed: QPointF) -> QPointF:
+        handle = self.waypoint_items.get((bundle_id, index))
+        if handle is None or not self.current_project:
+            return proposed
+        ctx = self._build_waypoint_context(bundle_id, index)
+        if ctx is None:
+            return proposed                      # no declared length: nothing to hold 1:1
+        solution = self._solve_position(ctx, (proposed.x(), proposed.y()))
+        if solution is None:
+            self._notify_blocked("Formboard: this bend cannot move here without changing the branch length.")
+            return handle.pos()
+        return QPointF(solution[0], solution[1])
+
+    def on_waypoint_moved(self, bundle_id: str):
+        radii = [w[2] for w in self._model_waypoints(self._bundles_by_id.get(bundle_id))]
+        handles = sorted((i, h) for (b, i), h in self.waypoint_items.items() if b == bundle_id)
+        self._wp_override[bundle_id] = [
+            (h.pos().x(), h.pos().y(), radii[i] if i < len(radii) else 0.0) for i, h in handles
+        ]
+        self.update_geometries()
+
+    def _commit_waypoint_drag(self):
+        bundle_id, self._wp_drag_bundle = self._wp_drag_bundle, None
+        snapshot, self._wp_snapshot = self._wp_snapshot, None
+        override = self._wp_override.pop(bundle_id, None) if bundle_id else None
+        model = self.current_project
+        if not bundle_id or override is None or snapshot is None or not model:
+            return
+        stored = (self._find_bundle(bundle_id) or {}).get("fb_waypoints", [])
+        changed = any(
+            i < len(stored) and (abs(stored[i]["x"] - x) > 5e-3 or abs(stored[i]["y"] - y) > 5e-3)
+            for i, (x, y, _r) in enumerate(override)
+        )
+        if not changed:
+            self.update_geometries()
+            return
+        self._store_waypoints({bundle_id: override})
+        new_data = deepcopy(model.data)
+        main_win = getattr(self, "main_window", None)
+        if main_win and hasattr(main_win, "undo_stack"):
+            main_win.undo_stack.push(
+                MergeCommand(model, snapshot, new_data, self.re_load_topology, description=f"Move Bend on {bundle_id}")
+            )
+        self.re_load_topology()
+
+    # ---- bend-aware leg geometry shared by rotation, matching and the solver
+    def _leg_neighbour(self, ctx: _DragContext, bundle: dict, node_id: str) -> Optional[Point]:
+        """The point the bundle leaves `node_id` towards: its first/last bend, else the far node's centre."""
+        wps = ctx.wp.get(bundle["bundle_id"], [])
+        s_id, e_id = bundle["start_node_id"], bundle["end_node_id"]
+        if node_id == s_id:
+            return (wps[0][0], wps[0][1]) if wps else ctx.centers.get(e_id)
+        if node_id == e_id:
+            return (wps[-1][0], wps[-1][1]) if wps else ctx.centers.get(s_id)
+        return None
+
+    def _leg_axis(self, ctx: _DragContext, bundle: dict, end_id: str) -> Point:
+        """Unit vector pointing away from the bundle at `end_id`, along its end leg."""
+        nb = self._leg_neighbour(ctx, bundle, end_id)
+        if nb is None or end_id not in ctx.centers:
+            return 1.0, 0.0
+        cx, cy = ctx.centers[end_id]
+        dx, dy = cx - nb[0], cy - nb[1]
+        d = math.hypot(dx, dy)
+        return (dx / d, dy / d) if d > 1e-6 else (1.0, 0.0)
+
+    def _shift_internal_waypoints(self, ctx: _DragContext, node_ids: Set[str], vec: Point) -> Dict[str, List[Wp]]:
+        """Waypoints of bundles lying wholly inside `node_ids`, translated by vec (also updates ctx.wp)."""
+        out: Dict[str, List[Wp]] = {}
+        if abs(vec[0]) < 1e-12 and abs(vec[1]) < 1e-12:
+            return out
+        for b in self.current_project.data.get("bundles", []):
+            bid = b["bundle_id"]
+            if b["start_node_id"] in node_ids and b["end_node_id"] in node_ids and ctx.wp.get(bid):
+                out[bid] = [(x + vec[0], y + vec[1], r) for x, y, r in ctx.wp[bid]]
+                ctx.wp[bid] = out[bid]
+        return out
+
+    def _update_connector_rotations(self):
+        """Like the base routine, but a connector points along its bundle's end leg (toward the first/last bend)."""
+        if not self.current_project:
+            return
+        bundles = self.current_project.data.get("bundles", [])
+        for node in self.current_project.data.get("nodes", []):
+            if node.get("is_junction", False):
+                continue
+            n_id = node["node_id"]
+            node_item = self.node_items.get(n_id)
+            if not node_item or not hasattr(node_item, "set_branch_rotation"):
+                continue
+            if not node.get("auto_rotate", True):
+                node_item.set_branch_rotation(float(node.get("rotation", 0.0)))
+                continue
+            connected = [b for b in bundles if n_id in (b.get("start_node_id"), b.get("end_node_id"))]
+            if not connected:
+                node_item.set_branch_rotation(float(node.get("rotation", 0.0)))
+                continue
+            b = connected[0]
+            wps = self.bundle_waypoints(b["bundle_id"])
+            if n_id == b.get("start_node_id"):
+                far = (wps[0][0], wps[0][1]) if wps else self._item_xy(b.get("end_node_id"))
+            else:
+                far = (wps[-1][0], wps[-1][1]) if wps else self._item_xy(b.get("start_node_id"))
+            here = self._item_xy(n_id)
+            if far is None or here is None:
+                continue
+            dx, dy = far[0] - here[0], far[1] - here[1]
+            if math.hypot(dx, dy) > 1e-3:
+                angle = round(math.degrees(math.atan2(dy, dx)) % 360.0, 2)
+                node["rotation"] = angle
+                node_item.set_branch_rotation(angle)
+
+    def _item_xy(self, node_id: Optional[str]) -> Optional[Point]:
+        it = self.node_items.get(node_id)
+        return (it.pos().x(), it.pos().y()) if it is not None else None
 
     # ------------------------------------------------- expand branches to match
     MATCH_WEIGHTS = {"left": (1.0, 0.0), "right": (0.0, 1.0), "both": (0.5, 0.5)}
 
-    def _layout_context(self, centers: Optional[Dict[str, Point]] = None) -> _DragContext:
-        """Context for evaluating every bundle at the given (or current) node centres."""
+    def _layout_context(self, centers: Optional[Dict[str, Point]] = None,
+                        wps: Optional[Dict[str, List[Wp]]] = None) -> _DragContext:
+        """Context for evaluating every bundle at the given (or current) node centres and waypoints."""
         data = self.current_project.data
         if centers is None:
             centers = {nid: (it.pos().x(), it.pos().y()) for nid, it in self.node_items.items()}
@@ -261,12 +962,13 @@ class FormboardCADCanvas(HarnessCADCanvas):
                 first_bundle.setdefault(nid, b)
         ctx = _DragContext(None, dict(centers), nodes, first_bundle)
         for b in data.get("bundles", []):
+            bid = b["bundle_id"]
+            ctx.wp[bid] = list(wps[bid]) if wps and bid in wps else self.bundle_waypoints(bid)
             s_id, e_id = b.get("start_node_id"), b.get("end_node_id")
             length = float(b.get("length_mm", 0.0)) * self.scene_units_per_length_unit
             if s_id in ctx.centers and e_id in ctx.centers and s_id != e_id and length > 0.0:
-                ctx.targets[b["bundle_id"]] = length
+                ctx.targets[bid] = length
         return ctx
-
     def _find_bundle(self, bundle_id: str) -> Optional[dict]:
         for b in self.current_project.data.get("bundles", []):
             if b.get("bundle_id") == bundle_id:
@@ -304,14 +1006,16 @@ class FormboardCADCanvas(HarnessCADCanvas):
             and abs(self._bundle_gap(ctx, bundle)) > self.LENGTH_TOLERANCE
         )
 
-    def _plan_match(self, ctx: _DragContext, bundle: dict, mode: str) -> Optional[Dict[str, Point]]:
-        """New centres that make `bundle` exactly 1:1; {} if already 1:1, None if it cannot be done.
+    def _plan_match(self, ctx: _DragContext, bundle: dict, mode: str):
+        """Layout change that makes `bundle` exactly 1:1: (node centres, shifted waypoints).
+        ({}, {}) if already 1:1, None if it cannot be done.
 
         The harness is cut at the bundle into two rigid sides. The chosen side(s) slide along the
-        bundle axis, so every other branch keeps its length and angle. ctx.centers is left updated.
+        bundle's end leg (the whole axis when it has no bends), so every other branch keeps its
+        length and angle and the bundle's own bends stay put. ctx is left updated.
         """
         if not self._is_mismatched(ctx, bundle):
-            return {}
+            return {}, {}
         sides = self._split_sides(bundle)
         if sides is None:
             return None
@@ -322,18 +1026,23 @@ class FormboardCADCanvas(HarnessCADCanvas):
         else:
             (left_id, left_side), (right_id, right_side) = (s_id, start_side), (e_id, end_side)
 
-        lx, ly = ctx.centers[left_id]
-        rx, ry = ctx.centers[right_id]
-        dist = math.hypot(rx - lx, ry - ly)
-        ux, uy = ((rx - lx) / dist, (ry - ly) / dist) if dist > 1e-6 else (1.0, 0.0)
+        has_bends = bool(ctx.wp.get(bundle["bundle_id"]))
+        ul = self._leg_axis(ctx, bundle, left_id)
+        ur = self._leg_axis(ctx, bundle, right_id)
         wl, wr = self.MATCH_WEIGHTS[mode]
         base = dict(ctx.centers)
 
+        def leg_len(end_id: str) -> float:
+            nb = self._leg_neighbour(ctx, bundle, end_id)
+            return math.hypot(base[end_id][0] - nb[0], base[end_id][1] - nb[1]) if nb else 0.0
+
+        len_l, len_r = leg_len(left_id), leg_len(right_id)
+
         def apply(delta: float) -> float:
             for n in left_side:
-                ctx.centers[n] = (base[n][0] - ux * wl * delta, base[n][1] - uy * wl * delta)
+                ctx.centers[n] = (base[n][0] + ul[0] * wl * delta, base[n][1] + ul[1] * wl * delta)
             for n in right_side:
-                ctx.centers[n] = (base[n][0] + ux * wr * delta, base[n][1] + uy * wr * delta)
+                ctx.centers[n] = (base[n][0] + ur[0] * wr * delta, base[n][1] + ur[1] * wr * delta)
             return self._bundle_gap(ctx, bundle)
 
         delta, ok = 0.0, False
@@ -346,18 +1055,25 @@ class FormboardCADCanvas(HarnessCADCanvas):
             if abs(slope) < 1e-6:
                 break
             delta -= g / slope
-        # Reject if the sides would be pushed through each other (separation must stay positive).
-        if not ok or dist + delta * (wl + wr) < 1e-3:
+
+        # Reject if a leg would be pushed through its neighbour (it must stay positive).
+        if has_bends:
+            too_short = (wl > 0 and len_l + wl * delta < 1e-3) or (wr > 0 and len_r + wr * delta < 1e-3)
+        else:
+            too_short = len_l + delta * (wl + wr) < 1e-3
+        if not ok or too_short:
             ctx.centers.update(base)
             return None
 
-        moved = {}
+        moved: Dict[str, Point] = {}
+        wp_moved: Dict[str, List[Wp]] = {}
         if wl:
             moved.update({n: ctx.centers[n] for n in left_side})
+            wp_moved.update(self._shift_internal_waypoints(ctx, left_side, (ul[0] * wl * delta, ul[1] * wl * delta)))
         if wr:
             moved.update({n: ctx.centers[n] for n in right_side})
-        return moved
-
+            wp_moved.update(self._shift_internal_waypoints(ctx, right_side, (ur[0] * wr * delta, ur[1] * wr * delta)))
+        return moved, wp_moved
     def match_branch_length(self, bundle_id: str, mode: str) -> bool:
         """Makes one branch 1:1 by moving its left side, right side or both (mode: left/right/both)."""
         if not self.current_project or mode not in self.MATCH_WEIGHTS:
@@ -369,34 +1085,40 @@ class FormboardCADCanvas(HarnessCADCanvas):
         if plan is None:
             self.dragBlocked.emit(f"Formboard: {bundle_id} is part of a loop or cannot reach its declared length.")
             return False
-        if not plan:
+        nodes, wps = plan
+        if not nodes:
             return True
-        self._apply_layout_move(plan, f"Match {bundle_id} to Declared Length ({mode})")
+        self._apply_layout_move(nodes, f"Match {bundle_id} to Declared Length ({mode})", waypoints=wps)
         return True
-
     def match_all_branches(self, mode: str) -> int:
         """Matches every out-of-length branch in one undo step. Returns how many could not be fixed."""
         if not self.current_project or mode not in self.MATCH_WEIGHTS:
             return 0
         centers = {nid: (it.pos().x(), it.pos().y()) for nid, it in self.node_items.items()}
+        wps = {b["bundle_id"]: self.bundle_waypoints(b["bundle_id"]) for b in self.current_project.data.get("bundles", [])}
         moved_all: Dict[str, Point] = {}
+        wp_all: Dict[str, List[Wp]] = {}
         failed = 0
         for bundle in self.current_project.data.get("bundles", []):
-            ctx = self._layout_context(centers)
+            ctx = self._layout_context(centers, wps)
             plan = self._plan_match(ctx, bundle, mode)
             if plan is None:
                 failed += 1
-            elif plan:
-                centers.update(plan)
-                moved_all.update(plan)
+                continue
+            nodes, wp_moved = plan
+            if nodes:
+                centers.update(nodes)
+                wps.update(wp_moved)
+                moved_all.update(nodes)
+                wp_all.update(wp_moved)
         if moved_all:
-            self._apply_layout_move(moved_all, f"Match All Branches to Declared Length ({mode})")
+            self._apply_layout_move(moved_all, f"Match All Branches to Declared Length ({mode})", waypoints=wp_all)
         if failed:
             self.dragBlocked.emit(f"Formboard: {failed} branch(es) are in loops or cannot reach their declared length.")
         return failed
-
-    def _apply_layout_move(self, positions: Dict[str, Point], description: str):
-        """Writes new formboard positions for several nodes as one undoable step."""
+    def _apply_layout_move(self, positions: Dict[str, Point], description: str,
+                           waypoints: Optional[Dict[str, List[Wp]]] = None):
+        """Writes new formboard positions (and carried waypoints) as one undoable step."""
         model = self.current_project
         snapshot = deepcopy(model.data)
         node_map = {n["node_id"]: n for n in model.data.get("nodes", [])}
@@ -404,7 +1126,8 @@ class FormboardCADCanvas(HarnessCADCanvas):
         for node_id, (x, y) in positions.items():
             if node_id in node_map:
                 moved[node_id] = {"x": round(x, 3), "y": round(y, 3)}
-                node_map[node_id]["formboard_position_2d"] = dict(moved[node_id])
+                self._store_fb_position(node_map[node_id], moved[node_id]["x"], moved[node_id]["y"])
+        self._store_waypoints(waypoints)
         new_data = deepcopy(model.data)
         main_win = getattr(self, "main_window", None)
         if main_win and hasattr(main_win, "undo_stack"):
@@ -413,13 +1136,21 @@ class FormboardCADCanvas(HarnessCADCanvas):
             )
         self.re_load_topology()
         self.formboardNodesMoved.emit(moved)
-
     def extend_bundle_menu(self, menu, b_item):
-        """Adds the length-matching actions to a bundle's right-click menu (hook used by BundleGraphicsItem)."""
+        """Adds bend and length-matching actions to a bundle's right-click menu (hook used by BundleGraphicsItem)."""
         actions = {}
         bundle_id = b_item.bundle_id
         bundle = self._find_bundle(bundle_id)
         modes = (("Left side", "left"), ("Right side", "right"), ("Both sides", "both"))
+
+        click = getattr(b_item, "_ctx_pos", None)
+        add_act = menu.addAction("Add Bend Here")
+        add_act.setEnabled(click is not None)
+        actions[add_act] = lambda: self.add_waypoint(bundle_id, click)
+        if bundle and bundle.get("fb_waypoints"):
+            clear_act = menu.addAction("Straighten (Remove All Bends)")
+            actions[clear_act] = lambda: self.clear_waypoints(bundle_id)
+        menu.addSeparator()
 
         can_match = False
         if bundle is not None and self.current_project:
@@ -435,12 +1166,13 @@ class FormboardCADCanvas(HarnessCADCanvas):
             act = all_menu.addAction(label)
             actions[act] = lambda m=mode: self.match_all_branches(m)
         return actions
-
     # ------------------------------------------------------- drag + persistence
     def mousePressEvent(self, event):
         self._fb_drag_snapshot = None
         self._drag_block_notified = False
         self._rotate_state = None
+        self._wp_drag_bundle = None
+        self._wp_snapshot = None
 
         if (
             event.button() == Qt.LeftButton
@@ -481,8 +1213,12 @@ class FormboardCADCanvas(HarnessCADCanvas):
 
     def _commit_formboard_move(self, start_positions: Dict[str, dict]):
         snapshot, self._fb_drag_snapshot = self._fb_drag_snapshot, None
+        carried = dict(self._wp_override)      # bends that rode along with a dragged junction's branch
+        self._wp_override.clear()
         model = self.current_project
         if not model or snapshot is None:
+            if carried:
+                self.update_geometries()
             return
 
         # Expand start_positions to include any lighter branch nodes that rode along with a junction
@@ -504,12 +1240,15 @@ class FormboardCADCanvas(HarnessCADCanvas):
             if old is None or abs(old["x"] - new["x"]) > 1e-3 or abs(old["y"] - new["y"]) > 1e-3:
                 moved[node_id] = new
         if not moved:
+            if carried:
+                self.update_geometries()
             return
 
         node_map = {n["node_id"]: n for n in model.data.get("nodes", [])}
         for node_id, pos in moved.items():
             if node_id in node_map:
-                node_map[node_id]["formboard_position_2d"] = dict(pos)
+                self._store_fb_position(node_map[node_id], pos["x"], pos["y"])
+        self._store_waypoints(carried)
 
         new_data = deepcopy(model.data)
         main_win = getattr(self, "main_window", None)
@@ -520,8 +1259,9 @@ class FormboardCADCanvas(HarnessCADCanvas):
             main_win.undo_stack.push(
                 MergeCommand(model, snapshot, new_data, self.re_load_topology, description=desc)
             )
+        elif carried:
+            self.update_geometries()
         self.formboardNodesMoved.emit(moved)
-
     # ------------------------------------------------------------ constraint API
     def constrain_drag_position(self, node_id: str, proposed: QPointF) -> QPointF:
         """Returns the nearest position to `proposed` where every attached branch is 1:1.
@@ -564,6 +1304,10 @@ class FormboardCADCanvas(HarnessCADCanvas):
                     l_item.setFlag(QGraphicsItem.ItemSendsGeometryChanges, False)
                     l_item.setPos(l_item.pos().x() + dx, l_item.pos().y() + dy)
                     l_item.setFlags(old_flags)
+                for b_id in part.get("lighter_bundles", []):
+                    wps = self.bundle_waypoints(b_id)
+                    if wps:
+                        self._wp_override[b_id] = [(x + dx, y + dy, r) for x, y, r in wps]
 
         return target
 
@@ -593,6 +1337,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
                 first_bundle.setdefault(nid, b)
 
         ctx = _DragContext(node_id, centers, nodes, first_bundle)
+        ctx.wp = {b["bundle_id"]: self.bundle_waypoints(b["bundle_id"]) for b in bundles}
 
         def usable(b):
             s, e = b.get("start_node_id"), b.get("end_node_id")
@@ -634,25 +1379,20 @@ class FormboardCADCanvas(HarnessCADCanvas):
         return ctx
 
     def _rotation_rad(self, ctx: _DragContext, node_id: str) -> float:
-        """Mirrors _update_connector_rotations for hypothetical node centres."""
+        """Mirrors _update_connector_rotations for hypothetical node centres and bends."""
         item = self.node_items[node_id]
         node = ctx.nodes.get(node_id, {})
         fb = ctx.first_bundle.get(node_id)
         if fb is None or not node.get("auto_rotate", True):
             return math.radians(float(node.get("rotation", 0.0)))
-        s_id, e_id = fb.get("start_node_id"), fb.get("end_node_id")
-        if s_id not in ctx.centers or e_id not in ctx.centers:
+        nb = self._leg_neighbour(ctx, fb, node_id)
+        if nb is None or node_id not in ctx.centers:
             return math.radians(item.rotation())
-        sx, sy = ctx.centers[s_id]
-        ex, ey = ctx.centers[e_id]
-        dx, dy = ex - sx, ey - sy
+        cx, cy = ctx.centers[node_id]
+        dx, dy = nb[0] - cx, nb[1] - cy
         if math.hypot(dx, dy) <= 1e-3:
             return math.radians(item.rotation())
-        angle = math.degrees(math.atan2(dy, dx))
-        if e_id == node_id:
-            angle += 180.0
-        return math.radians(round(angle % 360.0, 2))
-
+        return math.radians(round(math.degrees(math.atan2(dy, dx)) % 360.0, 2))
     def _anchor_at(self, ctx: _DragContext, node_id: str) -> Point:
         """Where the bundle anchor of node_id sits for the centres held in ctx."""
         cx, cy = ctx.centers[node_id]
@@ -664,16 +1404,22 @@ class FormboardCADCanvas(HarnessCADCanvas):
         return cx + half * math.cos(ang), cy + half * math.sin(ang)
 
     def _bundle_gap(self, ctx: _DragContext, bundle: dict) -> float:
-        """Drawn length minus declared length for one bundle (0.0 == exactly 1:1)."""
-        ax, ay = self._anchor_at(ctx, bundle["start_node_id"])
-        bx, by = self._anchor_at(ctx, bundle["end_node_id"])
-        return math.hypot(bx - ax, by - ay) - ctx.targets[bundle["bundle_id"]]
-
+        """Folded drawn length minus declared length for one bundle (0.0 == exactly 1:1)."""
+        wps = ctx.wp.get(bundle["bundle_id"], [])
+        pts = (
+            [self._anchor_at(ctx, bundle["start_node_id"])]
+            + [(w[0], w[1]) for w in wps]
+            + [self._anchor_at(ctx, bundle["end_node_id"])]
+        )
+        return folded_length(pts, [w[2] for w in wps]) - ctx.targets[bundle["bundle_id"]]
     # ------------------------------------------------------------------ solver
     def _gaps(self, ctx: _DragContext, x: float, y: float) -> List[float]:
-        ctx.centers[ctx.node_id] = (x, y)
+        if ctx.wp_var is not None:
+            b_id, idx = ctx.wp_var
+            ctx.wp[b_id][idx] = (x, y, ctx.wp[b_id][idx][2])
+        else:
+            ctx.centers[ctx.node_id] = (x, y)
         return [self._bundle_gap(ctx, b) for b in ctx.constraints]
-
     def _jacobian(self, ctx: _DragContext, x: float, y: float) -> List[Point]:
         h = 1e-3
         gxp, gxm = self._gaps(ctx, x + h, y), self._gaps(ctx, x - h, y)
@@ -735,20 +1481,19 @@ class FormboardCADCanvas(HarnessCADCanvas):
         """Starting guesses from the circles of the first two directly attached branches."""
         circles = []
         for b in ctx.constraints:
-            other = self._other_end(ctx, b)
-            if other is None:
+            pivot = self._leg_neighbour(ctx, b, ctx.node_id)
+            if pivot is None:
                 continue
-            ox, oy = ctx.centers[other]
+            ox, oy = pivot
             gap = self._gaps(ctx, px, py)[ctx.constraints.index(b)]
             circles.append((ox, oy, max(0.0, math.hypot(px - ox, py - oy) - gap)))
             if len(circles) == 2:
                 return self._circle_intersections(circles[0], circles[1])
         return []
-
     def _solve_position(self, ctx: _DragContext, proposed: Point) -> Optional[Point]:
         px, py = proposed
         seeds = [(px, py)]
-        if len(ctx.constraints) >= 2:
+        if len(ctx.constraints) >= 2 and ctx.wp_var is None:
             seeds += self._intersection_seeds(ctx, px, py)
 
         solutions = [s for s in (self._refine(ctx, sx, sy) for sx, sy in seeds) if s is not None]
@@ -760,18 +1505,17 @@ class FormboardCADCanvas(HarnessCADCanvas):
             # Valid spots are isolated points here: only grab one when the cursor is near it.
             if math.hypot(best[0] - px, best[1] - py) > self.DRAG_CAPTURE_RADIUS:
                 return None
-        else:
+        elif ctx.wp_var is None:
             best = self._apply_angle_snap(ctx, best)
         return best
-
     def _apply_angle_snap(self, ctx: _DragContext, point: Point) -> Point:
         """Single-branch drag: snap the branch direction to the angle step, staying 1:1."""
         if not self.snap_angles:
             return point
-        other = self._other_end(ctx, ctx.constraints[0])
-        if other is None:
+        pivot = self._leg_neighbour(ctx, ctx.constraints[0], ctx.node_id)
+        if pivot is None:
             return point
-        ox, oy = ctx.centers[other]
+        ox, oy = pivot
         raw = math.degrees(math.atan2(point[1] - oy, point[0] - ox))
         step = self.angle_snap_step
         snapped = round(raw / step) * step
@@ -784,7 +1528,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
     # ---------------------------------------- lighter-branch junction helpers
     def match_junction_lighter_branch(self, junction_node_id: str, bundle_id: str) -> bool:
         """Matches `bundle_id` to its declared length by sliding the junction's lighter
-        branch nodes along the bundle axis while keeping the anchor branch fixed."""
+        branch nodes along the bundle's end leg while keeping the anchor branch fixed."""
         if not self.current_project:
             return False
         bundle = self._find_bundle(bundle_id)
@@ -810,17 +1554,19 @@ class FormboardCADCanvas(HarnessCADCanvas):
         # Only move the lighter side if the bundle connects the junction to the anchor branch
         # (or to one of the lighter nodes, in which case we slide just that lighter side).
         moving_nodes = set(lighter_nodes)
+        move_end = other_id                      # the bundle end that travels with the moving nodes
         if other_id in anchor["nodes"]:
             # Bundle spans Anchor <-> Junction: move Junction + all lighter nodes
             moving_nodes.add(junction_node_id)
+            move_end = junction_node_id
         elif other_id not in lighter_nodes:
             self.dragBlocked.emit(f"Formboard: cannot isolate lighter branch for {bundle_id}.")
             return False
 
-        ax, ay = ctx.centers[other_id]
-        jx, jy = ctx.centers[junction_node_id]
-        dist = math.hypot(jx - ax, jy - ay)
-        ux, uy = ((jx - ax) / dist, (jy - ay) / dist) if dist > 1e-6 else (1.0, 0.0)
+        ux, uy = self._leg_axis(ctx, bundle, move_end)       # away from the bundle, along its end leg
+        nb = self._leg_neighbour(ctx, bundle, move_end)
+        mx, my = ctx.centers[move_end]
+        leg = math.hypot(mx - nb[0], my - nb[1]) if nb else 0.0
         base = dict(ctx.centers)
 
         def apply(delta: float) -> float:
@@ -839,15 +1585,17 @@ class FormboardCADCanvas(HarnessCADCanvas):
                 break
             delta -= g / slope
 
-        if not ok or dist + delta < 1e-3:
+        if not ok or leg + delta < 1e-3:
             ctx.centers.update(base)
             self.dragBlocked.emit(f"Formboard: {bundle_id} cannot reach its declared length via lighter branch.")
             return False
 
         moved = {nid: ctx.centers[nid] for nid in moving_nodes}
-        self._apply_layout_move(moved, f"Match {bundle_id} (Move Lighter Branch of {junction_node_id})")
+        wp_moved = self._shift_internal_waypoints(ctx, moving_nodes, (ux * delta, uy * delta))
+        self._apply_layout_move(
+            moved, f"Match {bundle_id} (Move Lighter Branch of {junction_node_id})", waypoints=wp_moved
+        )
         return True
-
     def rotate_junction_lighter_branch(self, junction_node_id: str, angle_deg: float) -> bool:
         """Rigidly rotates all lighter branch nodes around `junction_node_id` by `angle_deg`
         (degrees, counter-clockwise in math / clockwise in Qt +Y down scene)."""
@@ -882,8 +1630,16 @@ class FormboardCADCanvas(HarnessCADCanvas):
         if not moved:
             return False
 
+        wp_rot: Dict[str, List[Wp]] = {}
+        for b_id in part.get("lighter_bundles", []):
+            wps = self.bundle_waypoints(b_id)
+            if wps:
+                wp_rot[b_id] = [
+                    (px + (x - px) * cos_a - (y - py) * sin_a, py + (x - px) * sin_a + (y - py) * cos_a, r)
+                    for x, y, r in wps
+                ]
         self._apply_layout_move(
-            moved, f"Rotate Lighter Branch at {junction_node_id} by {angle_deg:g}°"
+            moved, f"Rotate Lighter Branch at {junction_node_id} by {angle_deg:g}°", waypoints=wp_rot
         )
         return True
     # ---------------------------------------- live drag-to-rotate for junctions
@@ -914,6 +1670,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
             "base_positions": base_positions,
             "snapshot": deepcopy(self.current_project.data),
             "last_delta_deg": 0.0,
+            "base_wps": {b_id: self.bundle_waypoints(b_id) for b_id in part.get("lighter_bundles", [])},
         }
 
         self._clear_rotate_overlay()
@@ -954,6 +1711,13 @@ class FormboardCADCanvas(HarnessCADCanvas):
             it.setPos(nx, ny)
             it.setFlags(old_flags)
 
+        for b_id, wps in st["base_wps"].items():
+            if wps:
+                self._wp_override[b_id] = [
+                    (px + (x - px) * cos_a - (y - py) * sin_a, py + (x - px) * sin_a + (y - py) * cos_a, r)
+                    for x, y, r in wps
+                ]
+
         st["last_delta_deg"] = delta_deg
         if self._rotate_overlay is not None:
             self._rotate_overlay.update_angle(st["start_angle"], delta_deg)
@@ -965,8 +1729,10 @@ class FormboardCADCanvas(HarnessCADCanvas):
         if not st or not self.current_project:
             return
 
+        carried = {b_id: self._wp_override.pop(b_id) for b_id in list(st["base_wps"]) if b_id in self._wp_override}
         delta_deg = st["last_delta_deg"]
         if abs(delta_deg) < 1e-3:
+            self.update_geometries()
             return
 
         model = self.current_project
@@ -977,11 +1743,12 @@ class FormboardCADCanvas(HarnessCADCanvas):
             if it is None or nid not in node_map:
                 continue
             pos = {"x": round(it.pos().x(), 3), "y": round(it.pos().y(), 3)}
-            node_map[nid]["formboard_position_2d"] = dict(pos)
+            self._store_fb_position(node_map[nid], pos["x"], pos["y"])
             moved[nid] = pos
 
         if not moved:
             return
+        self._store_waypoints(carried)
 
         new_data = deepcopy(model.data)
         main_win = getattr(self, "main_window", None)

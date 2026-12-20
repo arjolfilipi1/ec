@@ -876,27 +876,7 @@
       ],
       "fixtures": []
     },
-    {
-      "bundle_id": "BUN-F430",
-      "start_node_id": "z_F2DC",
-      "end_node_id": "z_F2DC",
-      "length_mm": 40.0,
-      "coverings": []
-    },
-    {
-      "bundle_id": "BUN-FF6A",
-      "start_node_id": "z_F2DC",
-      "end_node_id": "z_F2DC",
-      "length_mm": 35.0,
-      "coverings": []
-    },
-    {
-      "bundle_id": "BUN-694E",
-      "start_node_id": "z_F2DC",
-      "end_node_id": "z_F2DC",
-      "length_mm": 10.0,
-      "coverings": []
-    },
+    
     {
       "bundle_id": "BUN-58AF",
       "start_node_id": "z_F2DC",
@@ -932,20 +912,6 @@
       "fixtures": []
     },
     {
-      "bundle_id": "BUN-430F",
-      "start_node_id": "z_F2DC",
-      "end_node_id": "z_F2DC",
-      "length_mm": 20.0,
-      "coverings": []
-    },
-    {
-      "bundle_id": "BUN-B0A4",
-      "start_node_id": "z_F2DC",
-      "end_node_id": "z_F2DC",
-      "length_mm": 17.5,
-      "coverings": []
-    },
-    {
       "bundle_id": "BUN-FE8F",
       "start_node_id": "z_F2DC",
       "end_node_id": "stvbt 03",
@@ -962,13 +928,7 @@
       ],
       "fixtures": []
     },
-    {
-      "bundle_id": "BUN-905F",
-      "start_node_id": "J_63f5bd",
-      "end_node_id": "J_63f5bd",
-      "length_mm": 76.5,
-      "coverings": []
-    },
+    
     {
       "bundle_id": "BUN-6A31",
       "start_node_id": "J_63f5bd",
@@ -1016,13 +976,6 @@
       "fixtures": []
     },
     {
-      "bundle_id": "BUN-F0AF",
-      "start_node_id": "J_63f5bd",
-      "end_node_id": "J_63f5bd",
-      "length_mm": 85.0,
-      "coverings": []
-    },
-    {
       "bundle_id": "BUN-171F",
       "start_node_id": "LV2",
       "end_node_id": "LV1",
@@ -1038,13 +991,6 @@
         }
       ],
       "fixtures": []
-    },
-    {
-      "bundle_id": "BUN-A98F",
-      "start_node_id": "LV1",
-      "end_node_id": "LV1",
-      "length_mm": 92.5,
-      "coverings": []
     }
   ],
   "wires": [

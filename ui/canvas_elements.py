@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (
  QGraphicsRectItem,QGraphicsTextItem, QGraphicsItem,QGraphicsItemGroup,QStyle,QFormLayout, QComboBox, QDoubleSpinBox,
     QCheckBox, QDialogButtonBox, QGraphicsPolygonItem,QApplication,QGraphicsPixmapItem,QDialog,QGraphicsPathItem,QGraphicsEllipseItem,
-    QGraphicsLineItem,QMenu,QInputDialog,QFileDialog
+    QGraphicsLineItem,QMenu,QInputDialog
  )
 from PyQt5.QtCore import Qt, QPointF, QRectF
 from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter, QPixmap, QTransform, QPolygonF, QPainterPath, QImage
@@ -1037,6 +1037,99 @@ class JunctionGraphicsItem(QGraphicsEllipseItem):
             self.canvas_ref.update()
 
 
+class BranchLabelItem(QGraphicsTextItem):
+    """Length label of a bundle. A child of its BundleGraphicsItem, kept by reference so it can be
+    inspected, restyled and made to react (hover) without hunting through the scene."""
+
+    DEFAULT_COLOR = QColor(44, 62, 80)
+    MISMATCH_COLOR = QColor(220, 30, 30)
+    HOVER_FILL = QColor(255, 214, 0, 90)
+
+    def __init__(self, text: str, bundle_item):
+        super().__init__(text, bundle_item)
+        self.bundle_item = bundle_item
+        self._hovered = False
+        self._mismatch = False
+        self._declared = None
+        self._drawn = None
+        self.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        self.setDefaultTextColor(self.DEFAULT_COLOR)
+        self.setAcceptHoverEvents(True)
+
+    @property
+    def bundle_id(self) -> str:
+        return self.bundle_item.bundle_id
+
+    @property
+    def canvas(self):
+        return self.bundle_item.canvas_ref
+
+    @property
+    def is_hovered(self) -> bool:
+        return self._hovered
+
+    @property
+    def is_mismatch(self) -> bool:
+        return self._mismatch
+
+    def set_mismatch(self, mismatch: bool):
+        mismatch = bool(mismatch)
+        if mismatch != self._mismatch:
+            self._mismatch = mismatch
+            self.setDefaultTextColor(self.MISMATCH_COLOR if mismatch else self.DEFAULT_COLOR)
+
+    def set_length_info(self, declared: float, drawn: float, tolerance: float):
+        """Records declared vs drawn length, colors the label red when they differ, updates the tooltip."""
+        self._declared, self._drawn = declared, drawn
+        self.set_mismatch(declared > 0.0 and abs(drawn - declared) > tolerance)
+        if declared > 0.0:
+            self.setToolTip(
+                f"{self.bundle_id}\nDeclared: {declared:.1f}\nDrawn: {drawn:.1f}\nDifference: {drawn - declared:+.1f}"
+            )
+        else:
+            self.setToolTip(f"{self.bundle_id}\nDrawn: {drawn:.1f}\nNo declared length")
+
+    def debug_info(self) -> str:
+        sp = self.scenePos()
+        return (
+            f"[BranchLabel] bundle={self.bundle_id} text={self.toPlainText()!r} "
+            f"scenePos=({sp.x():.1f}, {sp.y():.1f}) declared={self._declared} drawn={self._drawn} "
+            f"mismatch={self._mismatch} hovered={self._hovered} visible={self.isVisible()}"
+        )
+
+    # ---- hover feedback -------------------------------------------------
+    def _set_hovered(self, hovered: bool):
+        if hovered == self._hovered:
+            return
+        self._hovered = hovered
+        self.bundle_item.set_hovered(hovered)   # keep the bundle highlighted while its label is hovered
+        self.update()
+        canvas = self.canvas
+        hook = getattr(canvas, "on_branch_label_hovered", None)
+        if hook:
+            hook(self, hovered)
+        if getattr(canvas, "_debug_labels", False):
+            print(self.debug_info())
+        print(self.debug_info())
+
+    def hoverEnterEvent(self, event):
+        self._set_hovered(True)
+        super().hoverEnterEvent(event)
+
+    def hoverLeaveEvent(self, event):
+        self._set_hovered(False)
+        super().hoverLeaveEvent(event)
+
+    def paint(self, painter, option, widget=None):
+        if self._hovered:
+            painter.save()
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(self.HOVER_FILL)
+            painter.drawRoundedRect(self.boundingRect(), 3.0, 3.0)
+            painter.restore()
+        super().paint(painter, option, widget)
+
+
 class BundleGraphicsItem(QGraphicsLineItem):
     """Custom interactive bundle with branch length + tolerance label, inline editing, and covering rendering."""
 
@@ -1067,9 +1160,7 @@ class BundleGraphicsItem(QGraphicsLineItem):
             if self.canvas_ref and hasattr(self.canvas_ref, "_format_length_with_tolerance")
             else f"{length:.1f} mm"
         )
-        self.label_item = QGraphicsTextItem(label_str, self)
-        self.label_item.setFont(QFont("Segoe UI", 8, QFont.Bold))
-        self.label_item.setDefaultTextColor(QColor(44, 62, 80))
+        self.label_item = BranchLabelItem(label_str, self)
 
         self._rebuild_fixtures()
         self.update_endpoints(start_pos, end_pos)

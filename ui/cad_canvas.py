@@ -309,7 +309,7 @@ class HarnessCADCanvas(QGraphicsView):
 
     def on_node_moved(self):
         self.update_geometries()
-
+        
     def highlight_entity(self, payload: dict):
         entity_type = payload.get("type")
         entity_id = payload.get("id")
