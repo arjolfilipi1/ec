@@ -323,21 +323,15 @@ class WaypointHandleItem(QGraphicsEllipseItem):
             self.canvas_ref.begin_waypoint_drag(self.bundle_id)
         super().mousePressEvent(event)
 
+    # WaypointHandleItem.mouseReleaseEvent
     def mouseReleaseEvent(self, event):
-        if event.button() == Qt.LeftButton and self._rotate_state is not None:
-            self._commit_junction_rotate()
-            event.accept()
-            return
-
-        start_positions = dict(getattr(self, "active_dragging_nodes", {}) or {})
-        self.active_dragging_nodes = {}
-        bend_pending = self._wp_drag_bundle is not None
+        was_dragging = event.button() == Qt.LeftButton and self._dragging
+        canvas = self.canvas_ref
+        if was_dragging:
+            self._dragging = False
         super().mouseReleaseEvent(event)
-        if event.button() == Qt.LeftButton and bend_pending:
-            self._commit_waypoint_drag()
-            return
-        if event.button() == Qt.LeftButton and start_positions:
-            self._commit_formboard_move(start_positions)
+        if was_dragging and canvas:
+            canvas._commit_waypoint_drag()
     def contextMenuEvent(self, event):
         if not self.canvas_ref:
             return
@@ -385,7 +379,7 @@ class FormboardBundleItem(BundleGraphicsItem):
     def boundingRect(self) -> QRectF:
         if self._path is None:
             return super().boundingRect()
-        rect = self._path.boundingRect().adjusted(-14.0, -24.0, 14.0, 24.0)
+        rect = self._path.boundingRect().adjusted(-28.0, -28.0, 28.0, 28.0)
         if getattr(self, "label_item", None):
             rect = rect.united(self.label_item.mapRectToParent(self.label_item.boundingRect()).adjusted(-4.0, -4.0, 4.0, 4.0))
         return rect
@@ -450,7 +444,34 @@ class FormboardBundleItem(BundleGraphicsItem):
                 sub.lineTo(QPointF(*p))
             painter.setPen(self._get_covering_pen(cov))
             painter.drawPath(sub)
+        # 4. Bend radius callouts & minimum-radius warning badges
+        if self._bend_callouts:
+            unit_lbl = self.canvas_ref._get_length_unit() if self.canvas_ref else "mm"
+            painter.setFont(QFont("Segoe UI", 8, QFont.Bold))
+            for callout in self._bend_callouts:
+                vx, vy = callout["vertex"]
+                actual_r = callout["actual_r_mm"]
+                min_r = callout["min_r_mm"]
+                is_viol = callout["violation"]
 
+                color = QColor(192, 57, 43) if is_viol else QColor(41, 128, 185)
+                if callout["center"] is not None:
+                    cx, cy = callout["center"]
+                    guide_pen = QPen(QColor(color.red(), color.green(), color.blue(), 130), 1.0, Qt.DashLine)
+                    guide_pen.setCosmetic(True)
+                    painter.setPen(guide_pen)
+                    painter.drawLine(QPointF(cx, cy), QPointF(vx, vy))
+
+                    text = (
+                        f"R{actual_r:.1f} {unit_lbl} (<{min_r:.1f}!)"
+                        if is_viol
+                        else f"R{actual_r:.1f} {unit_lbl}"
+                    )
+                else:
+                    text = f"R0 (<{min_r:.1f}!)"
+
+                painter.setPen(QPen(color))
+                painter.drawText(QPointF(vx + 10.0, vy - 10.0), text)
     # ---------------------------------------------------------------- geometry
     def update_endpoints(self, p1: QPointF, p2: QPointF, debug_labels: bool = False):
         self.prepareGeometryChange()
@@ -465,7 +486,47 @@ class FormboardBundleItem(BundleGraphicsItem):
         self._path_pts = sample_path(self._control, radii)
         self._path_cum = cumulative_lengths(self._path_pts)
         self.path_length = folded_length(self._control, radii)
+        k = float(getattr(self.canvas_ref, "scene_units_per_length_unit", 1.0) or 1.0)
+        min_r_mm = compute_min_bend_radius(self.bundle_data)
+        self._bend_callouts = []
 
+        for i, r_scene in enumerate(radii):
+            info = bend_info(self._control[i], self._control[i + 1], self._control[i + 2], r_scene)
+            if info is None:
+                # Sharp corner (radius == 0) is flagged only if min_r_mm > 0 and it's a real bend
+                v1x = self._control[i][0] - self._control[i + 1][0]
+                v1y = self._control[i][1] - self._control[i + 1][1]
+                v2x = self._control[i + 2][0] - self._control[i + 1][0]
+                v2y = self._control[i + 2][1] - self._control[i + 1][1]
+                l1, l2 = math.hypot(v1x, v1y), math.hypot(v2x, v2y)
+                is_bent = False
+                if l1 > 1e-6 and l2 > 1e-6:
+                    cos_a = max(-1.0, min(1.0, (v1x * v2x + v1y * v2y) / (l1 * l2)))
+                    defl = math.pi - math.acos(cos_a)
+                    is_bent = defl > 0.05  # ~3 degrees
+                if is_bent:
+                    self._bend_callouts.append({
+                        "index": i,
+                        "vertex": self._control[i + 1],
+                        "center": None,
+                        "actual_r_mm": 0.0,
+                        "min_r_mm": min_r_mm,
+                        "violation": True,
+                    })
+                continue
+
+            actual_r_mm = info["radius"] / k if k > 0 else info["radius"]
+            is_violation = actual_r_mm + 0.05 < min_r_mm
+            self._bend_callouts.append({
+                "index": i,
+                "vertex": self._control[i + 1],
+                "center": info["center"],
+                "t1": info["t1"],
+                "t2": info["t2"],
+                "actual_r_mm": actual_r_mm,
+                "min_r_mm": min_r_mm,
+                "violation": is_violation,
+            })
         path = QPainterPath(QPointF(*self._path_pts[0]))
         for p in self._path_pts[1:]:
             path.lineTo(QPointF(*p))
@@ -541,7 +602,179 @@ class _DragContext:
         self.wp: Dict[str, List[Wp]] = {}                    # bundle_id -> waypoints at the trial layout
         self.wp_var: Optional[Tuple[str, int]] = None        # (bundle_id, index) when a waypoint is the variable
 
+class _FormboardSheetOverlay(QGraphicsItemGroup):
+    """Non-interactive board boundary, safe margins, keep-out zones, and optional tile grid."""
 
+    def __init__(self, sheet: dict, safe_bounds: dict):
+        super().__init__()
+        self.setZValue(-100)
+        self.setAcceptedMouseButtons(Qt.NoButton)
+        self.setAcceptHoverEvents(False)
+
+        ox = float(sheet.get("origin_x", 0.0))
+        oy = float(sheet.get("origin_y", 0.0))
+        w = float(sheet.get("width_mm", 2500.0))
+        h = float(sheet.get("height_mm", 600.0))
+
+        board_pen = QPen(QColor(52, 73, 94, 210), 2.0, Qt.SolidLine)
+        board_pen.setCosmetic(True)
+        board_rect = self.scene_rect_item(QRectF(ox, oy, w, h), board_pen, QColor(248, 250, 252, 90))
+        self.addToGroup(board_rect)
+
+        margin_pen = QPen(QColor(41, 128, 185, 160), 1.2, Qt.DashLine)
+        margin_pen.setCosmetic(True)
+        sb = QRectF(
+            safe_bounds["min_x"],
+            safe_bounds["min_y"],
+            max(0.0, safe_bounds["max_x"] - safe_bounds["min_x"]),
+            max(0.0, safe_bounds["max_y"] - safe_bounds["min_y"]),
+        )
+        self.addToGroup(self.scene_rect_item(sb, margin_pen, QColor(0, 0, 0, 0)))
+
+        # Keep-out zones (mounting holes / title blocks)
+        ko_pen = QPen(QColor(192, 57, 43, 210), 1.5, Qt.DashDotLine)
+        ko_pen.setCosmetic(True)
+        ko_brush = QBrush(QColor(231, 76, 60, 45))
+        for ko in sheet.get("keepout_zones", []):
+            zt = (ko.get("type") or "").lower()
+            label = ko.get("label") or ko.get("zone_id") or ""
+            if zt == "circle":
+                r = float(ko.get("radius_mm", 0.0))
+                cx, cy = float(ko.get("x", 0.0)), float(ko.get("y", 0.0))
+                ell = QGraphicsEllipseItem(cx - r, cy - r, 2.0 * r, 2.0 * r)
+                ell.setPen(ko_pen)
+                ell.setBrush(ko_brush)
+                self.addToGroup(ell)
+                self._add_label(cx, cy, label)
+            elif zt == "rect":
+                rx, ry = float(ko.get("x", 0.0)), float(ko.get("y", 0.0))
+                rw, rh = float(ko.get("w", 0.0)), float(ko.get("h", 0.0))
+                rect_item = self.scene_rect_item(QRectF(rx, ry, rw, rh), ko_pen, ko_brush)
+                self.addToGroup(rect_item)
+                self._add_label(rx + 6.0, ry + 6.0, label)
+
+        # Optional plotter tile overlay
+        tiling = sheet.get("tiling") or {}
+        if tiling.get("enabled"):
+            tw = float(tiling.get("tile_width_mm", 841.0))
+            th = float(tiling.get("tile_height_mm", 594.0))
+            ov = float(tiling.get("overlap_mm", 0.0))
+            step_x = max(1.0, tw - ov)
+            step_y = max(1.0, th - ov)
+            tile_pen = QPen(QColor(127, 140, 141, 140), 1.0, Qt.DotLine)
+            tile_pen.setCosmetic(True)
+            y = oy
+            while y < oy + h:
+                x = ox
+                while x < ox + w:
+                    tile_rect = QRectF(x, y, min(tw, ox + w - x), min(th, oy + h - y))
+                    self.addToGroup(self.scene_rect_item(tile_rect, tile_pen, QColor(0, 0, 0, 0)))
+                    x += step_x
+                y += step_y
+
+    @staticmethod
+    def scene_rect_item(rect: QRectF, pen: QPen, fill: QColor):
+        from PyQt5.QtWidgets import QGraphicsRectItem
+        item = QGraphicsRectItem(rect)
+        item.setPen(pen)
+        item.setBrush(QBrush(fill))
+        return item
+
+    def _add_label(self, x: float, y: float, text: str):
+        if not text:
+            return
+        lbl = QGraphicsSimpleTextItem(text)
+        lbl.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        lbl.setBrush(QBrush(QColor(146, 43, 33)))
+        lbl.setPos(x, y)
+        self.addToGroup(lbl)
+class SheetOriginHandleItem(QGraphicsItemGroup):
+    """Draggable (origin_x, origin_y) datum handle for moving the formboard sheet."""
+
+    def __init__(self, canvas_ref, x: float, y: float):
+        super().__init__()
+        self.canvas_ref = canvas_ref
+        self._dragging = False
+        self._drag_start_scene = QPointF(x, y)
+        self._origin_start = QPointF(x, y)
+
+        self.setPos(canvas_ref.pos().x() - x, y)
+        self.setZValue(60)
+        self.setFlags(
+            QGraphicsItem.ItemIsMovable
+            | QGraphicsItem.ItemSendsGeometryChanges
+        )
+        self.setAcceptHoverEvents(True)
+        self.setCursor(Qt.SizeAllCursor)
+        self.setToolTip("Drag to move board origin (Shift+release or menu to shift nodes too)")
+
+        pen = QPen(QColor(21, 101, 192), 2.0, Qt.SolidLine)
+        pen.setCosmetic(True)
+
+        h_line = QGraphicsLineItem(-18.0, 0.0, 18.0, 0.0)
+        v_line = QGraphicsLineItem(0.0, -18.0, 0.0, 18.0)
+        h_line.setPen(pen)
+        v_line.setPen(pen)
+
+        ring = QGraphicsEllipseItem(-7.0, -7.0, 14.0, 14.0)
+        ring.setPen(pen)
+        ring.setBrush(QBrush(QColor(255, 255, 255, 210)))
+
+        tag = QGraphicsSimpleTextItem("FB ("+str(x)+","+str(y)+")")
+        tag.setFont(QFont("Segoe UI", 8, QFont.Bold))
+        tag.setBrush(QBrush(QColor(21, 101, 192)))
+        tag.setPos(10.0, -18.0)
+
+        for child in (h_line, v_line, ring, tag):
+            self.addToGroup(child)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and self.canvas_ref:
+            self._dragging = True
+            self._drag_start_scene = event.scenePos()
+            sheet = (self.canvas_ref.current_project.data.get("formboard_sheet") or {})
+            sx = float(sheet.get("origin_x", 0.0))
+            sy = float(sheet.get("origin_y", 0.0))
+            self.canvas_ref._sheet_drag_start_x = sx
+            self.canvas_ref._sheet_drag_start_y = sy
+            self._origin_start = QPointF(sx, sy)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event):
+        if self._dragging and self.canvas_ref:
+            delta = event.scenePos() - self._drag_start_scene
+            new_origin = self._origin_start + delta
+            if self.canvas_ref.ortho_snap and not (QApplication.keyboardModifiers() & Qt.AltModifier):
+                grid = float(
+                    (self.canvas_ref.current_project.data.get("formboard_sheet") or {}).get("grid_size_mm", 10.0)
+                    or 10.0
+                )
+                if grid > 0:
+                    new_origin = QPointF(
+                        round(new_origin.x() / grid) * grid,
+                        round(new_origin.y() / grid) * grid,
+                    )
+            self.canvas_ref.preview_sheet_origin(new_origin.x(), new_origin.y())
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.LeftButton and self._dragging:
+            self._dragging = False
+            shift_nodes = bool(event.modifiers() & Qt.ShiftModifier)
+            self.canvas_ref.commit_sheet_origin(
+                self.pos().x(),
+                self.pos().y(),
+                shift_nodes=shift_nodes,
+            )
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+        
+        
 class FormboardCADCanvas(HarnessCADCanvas):
     """1:1 Formboard / Nailboard view reading formboard_position_2d from HarnessProjectModel.
 
@@ -560,7 +793,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
     DRAG_CAPTURE_RADIUS = 120.0   # with 2+ branches the valid spots are points; only snap when this close
     LABEL_OK_COLOR = QColor(44, 62, 80)       # same as BundleGraphicsItem's default label color
     LABEL_MISMATCH_COLOR = QColor(220, 30, 30)
-
+    _bend_callouts: List[dict] = []
     def __init__(self, parent=None):
         super().__init__(parent)
         # Example: enable orthogonal snap by default on a 1:1 nailboard
@@ -577,7 +810,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
         self._wp_snapshot = None
         self._wp_drag_bundle: Optional[str] = None
         self._syncing_handles = False
-
+        self._bend_callouts: List[dict] = []
     # ------------------------------------------------------------------ loading
     @staticmethod
     def _fb_position(node: dict) -> dict:
@@ -602,6 +835,7 @@ class FormboardCADCanvas(HarnessCADCanvas):
         self._cleanup_transient_ui()
         self.current_project = current_project
         self.scene.clear()
+        self._sheet_overlay = None
         self.node_items.clear()
         self.bundle_items.clear()
         self.wire_items.clear()
@@ -646,12 +880,14 @@ class FormboardCADCanvas(HarnessCADCanvas):
                 self.branch_labels[b_id] = b_item.label_item
 
         self._rebuild_waypoint_handles()
+        self._rebuild_sheet_overlay()
         self.update_geometries()
     # ------------------------------------------------------ length mismatch label
     def update_geometries(self):
         super().update_geometries()
         self._sync_waypoint_handles()
         self._refresh_length_labels()
+        self._refresh_bend_drc()
     def _refresh_length_labels(self):
         """Colors a branch label red when its drawn (folded) length is not 1:1 with the declared length."""
         if not self.current_project:
@@ -841,7 +1077,12 @@ class FormboardCADCanvas(HarnessCADCanvas):
         if solution is None:
             self._notify_blocked("Formboard: this bend cannot move here without changing the branch length.")
             return handle.pos()
-        return QPointF(solution[0], solution[1])
+        sol_pt, blocked_msg = self._constrain_to_sheet(QPointF(solution[0], solution[1]))
+        if blocked_msg is not None:
+            self._notify_blocked(blocked_msg)
+            return handle.pos()
+        return sol_pt
+        
 
     def on_waypoint_moved(self, bundle_id: str):
         radii = [w[2] for w in self._model_waypoints(self._bundles_by_id.get(bundle_id))]
@@ -1207,7 +1448,11 @@ class FormboardCADCanvas(HarnessCADCanvas):
 
         start_positions = dict(getattr(self, "active_dragging_nodes", {}) or {})
         self.active_dragging_nodes = {}
+        bend_pending = self._wp_drag_bundle is not None
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton and bend_pending:
+            self._commit_waypoint_drag()
+            return
         if event.button() == Qt.LeftButton and start_positions:
             self._commit_formboard_move(start_positions)
 
@@ -1308,7 +1553,10 @@ class FormboardCADCanvas(HarnessCADCanvas):
                     wps = self.bundle_waypoints(b_id)
                     if wps:
                         self._wp_override[b_id] = [(x + dx, y + dy, r) for x, y, r in wps]
-
+        target, blocked_msg = self._constrain_to_sheet(target)
+        if blocked_msg is not None:
+            self._notify_blocked(blocked_msg)
+            return item.pos()
         return target
 
     def _notify_blocked(self, message: str):
@@ -1764,3 +2012,138 @@ class FormboardCADCanvas(HarnessCADCanvas):
             if self._rotate_overlay.scene():
                 self._rotate_overlay.scene().removeItem(self._rotate_overlay)
             self._rotate_overlay = None
+    def _refresh_bend_drc(self):
+        """Syncs WaypointHandleItem colors/tooltips with the latest bend-radius DRC status."""
+        if not self.current_project:
+            return
+        unit_lbl = self._get_length_unit() if hasattr(self, "_get_length_unit") else "mm"
+        for b_id, b_item in self.bundle_items.items():
+            callouts = {c["index"]: c for c in getattr(b_item, "_bend_callouts", [])}
+            for (wb_id, idx), handle in self.waypoint_items.items():
+                if wb_id != b_id:
+                    continue
+                c = callouts.get(idx)
+                if c:
+                    handle.set_drc_status(c["violation"], c["actual_r_mm"], c["min_r_mm"], unit_lbl)
+                else:
+                    handle.set_drc_status(False, 0.0, 0.0, unit_lbl)
+
+    def check_bend_radius_drc(self) -> List[dict]:
+        """Returns a list of all formboard bends that violate their bundle's minimum bend radius."""
+        violations = []
+        for b_id, b_item in self.bundle_items.items():
+            for c in getattr(b_item, "_bend_callouts", []):
+                if c["violation"]:
+                    violations.append({
+                        "bundle_id": b_id,
+                        "waypoint_index": c["index"],
+                        "actual_radius_mm": round(c["actual_r_mm"], 2),
+                        "min_radius_mm": round(c["min_r_mm"], 2),
+                    })
+        return violations
+    def _sheet_config(self) -> Tuple[dict, Optional[dict]]:
+        model = self.current_project
+        if not model:
+            return {}, None
+        sheet = model.data.get("formboard_sheet") or {}
+        if not sheet.get("visible", True):
+            return sheet, None
+        bounds = model.get_formboard_safe_bounds() if hasattr(model, "get_formboard_safe_bounds") else None
+        return sheet, bounds
+
+    def _rebuild_sheet_overlay(self):
+        existing = getattr(self, "_sheet_overlay", None)
+        self._sheet_overlay = None
+        if existing is not None:
+            try:
+                scene = existing.scene()
+                if scene is not None:
+                    scene.removeItem(existing)
+            except RuntimeError:
+                pass
+
+        sheet, bounds = self._sheet_config()
+        if not bounds:
+            return
+        self._sheet_overlay = _FormboardSheetOverlay(sheet, bounds)
+        ox = float(sheet.get("origin_x", 0.0))
+        oy = float(sheet.get("origin_y", 0.0))
+        self._sheet_overlay_base_origin = (ox, oy)
+        self._sheet_overlay = _FormboardSheetOverlay(sheet, bounds)
+        self._sheet_origin_handle = SheetOriginHandleItem(self, ox, oy)
+        self.scene.addItem(self._sheet_origin_handle)
+        self.scene.addItem(self._sheet_overlay)
+        
+    def _constrain_to_sheet(self, pt: QPointF) -> Tuple[QPointF, Optional[str]]:
+        """Applies optional margin clamping and rejects points inside keep-out zones."""
+        model = self.current_project
+        sheet, bounds = self._sheet_config()
+        if not model or not bounds:
+            return pt, None
+
+        out = QPointF(pt)
+        if sheet.get("snap_to_margin", False):
+            out.setX(max(bounds["min_x"], min(bounds["max_x"], out.x())))
+            out.setY(max(bounds["min_y"], min(bounds["max_y"], out.y())))
+
+        for ko in sheet.get("keepout_zones", []):
+            if model._point_in_keepout(out.x(), out.y(), ko):
+                label = ko.get("label") or ko.get("zone_id") or "keep-out zone"
+                return pt, f"Formboard: position is inside keep-out zone '{label}'."
+
+        return out, None
+
+    def get_model_drc_issues(self) -> List[dict]:
+        """Returns model-level DRC issues (bounds, keep-outs, tolerances, bend lengths)."""
+        if not self.current_project or not hasattr(self.current_project, "validate_project"):
+            return []
+        return self.current_project.validate_project()
+    def preview_sheet_origin(self, origin_x: float, origin_y: float):
+        """Moves the sheet overlay and origin handle live without mutating the model yet."""
+        if not self.current_project:
+            return
+        ox = float(origin_x)
+        oy = float(origin_y)
+        if getattr(self, "_sheet_overlay", None) is not None:
+            # _FormboardSheetOverlay builds rects at sheet's origin_x/origin_y;
+            # rebuild or offset from the initial overlay origin cleanly.
+            base_ox = getattr(self, "_sheet_overlay_base_origin", (0.0, 0.0))
+            self._sheet_overlay.setPos(ox - base_ox[0], oy - base_ox[1])
+        if getattr(self, "_sheet_origin_handle", None) is not None:
+            self._sheet_origin_handle.setPos(ox, oy)
+
+    def move_formboard_sheet(self, origin_x: float, origin_y: float, shift_nodes: bool = False):
+        """Persists a new formboard origin as one undoable step; optionally shifts nodes & bends."""
+        if not self.current_project:
+            return
+        sheet = self.current_project.data.setdefault("formboard_sheet", {})
+        old_x = float(sheet.get("origin_x", 0.0))
+        old_y = float(sheet.get("origin_y", 0.0))
+        dx, dy = float(origin_x) - old_x, float(origin_y) - old_y
+
+        def mutate(model):
+            model.set_formboard_sheet(
+                preset_name=sheet.get("preset_name", "CUSTOM"),
+                origin_x=round(float(origin_x), 2),
+                origin_y=round(float(origin_y), 2),
+            )
+            if shift_nodes and (abs(dx) > 1e-6 or abs(dy) > 1e-6):
+                for node in model.data.get("nodes", []):
+                    pos = node.get("position_fb") or node.get("position_2d") or {"x": 0.0, "y": 0.0}
+                    self._store_fb_position(node, float(pos.get("x", 0.0)) + dx, float(pos.get("y", 0.0)) + dy)
+                for bundle in model.data.get("bundles", []):
+                    for wp in bundle.get("fb_waypoints", []):
+                        wp["x"] = round(float(wp.get("x", 0.0)) + dx, 2)
+                        wp["y"] = round(float(wp.get("y", 0.0)) + dy, 2)
+
+        self._apply_model_edit("Move Formboard Sheet", mutate)
+
+    def commit_sheet_origin(self, origin_x: float, origin_y: float, shift_nodes: bool = False):
+        if not self.current_project:
+            return
+        start_x = float(getattr(self, "_sheet_drag_start_x", 0.0))
+        start_y = float(getattr(self, "_sheet_drag_start_y", 0.0))
+        sheet = self.current_project.data.setdefault("formboard_sheet", {})
+        sheet["origin_x"] = start_x
+        sheet["origin_y"] = start_y
+        self.move_formboard_sheet(origin_x, origin_y, shift_nodes=shift_nodes)

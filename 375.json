@@ -30,19 +30,15 @@
           "y": -213.5
         }
       },
-      "rotation": 45.0,
+      "rotation": 40.54,
       "position_fb": {
-        "x": -53.3,
-        "y": 143.8
+        "x": -444.109,
+        "y": -115.826
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": -827.291,
-        "y": -2.312
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 01",
@@ -107,17 +103,13 @@
       },
       "rotation": 0.0,
       "position_fb": {
-        "x": -114.8,
-        "y": 303.8
+        "x": -428.918,
+        "y": -21.577
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "C:/Users/filipi/Desktop/prog/ec/1-967626-1-g-3d_front.dxf",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": -819.761,
-        "y": 100.218
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 13",
@@ -145,19 +137,15 @@
           "y": -132.5
         }
       },
-      "rotation": 45.0,
+      "rotation": 27.53,
       "position_fb": {
-        "x": 648.6,
-        "y": -5.2
+        "x": 804.956,
+        "y": -127.064
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 408.438,
-        "y": -20.785
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 03",
@@ -195,19 +183,15 @@
           "y": -195.1
         }
       },
-      "rotation": 120.01,
+      "rotation": 131.44,
       "position_fb": {
-        "x": 960.9,
-        "y": -74.3
+        "x": 938.709,
+        "y": -183.225
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 511.914,
-        "y": -74.408
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 14",
@@ -235,19 +219,15 @@
           "y": -212.1
         }
       },
-      "rotation": 135.0,
+      "rotation": 131.68,
       "position_fb": {
-        "x": 1281.2,
-        "y": 107.9
+        "x": 1248.402,
+        "y": -205.251
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 867.145,
-        "y": -56.538
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 12",
@@ -275,19 +255,15 @@
           "y": -118.0
         }
       },
-      "rotation": 180.0,
+      "rotation": 179.23,
       "position_fb": {
-        "x": 1389.7,
-        "y": 295.7
+        "x": 1313.773,
+        "y": -40.08
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 923.046,
-        "y": 102.561
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "stvbt 06",
@@ -355,19 +331,15 @@
           "y": 25.4
         }
       },
-      "rotation": 210.0,
+      "rotation": 195.83,
       "position_fb": {
-        "x": 1248.8,
-        "y": 554.5
+        "x": 1510.987,
+        "y": 134.395
       },
       "orientation": "front",
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 1061.992,
-        "y": 404.507
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_DEAB",
@@ -414,18 +386,14 @@
       },
       "is_junction": true,
       "position_fb": {
-        "x": 787.2,
-        "y": 57.1
+        "x": 816.028,
+        "y": -31.968
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 425.172,
-        "y": 99.647
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_557E",
@@ -472,18 +440,14 @@
       },
       "is_junction": true,
       "position_fb": {
-        "x": 1031.0,
-        "y": 259.5
+        "x": 928.92,
+        "y": -30.599
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 538.047,
-        "y": 102.007
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "z_F2DC",
@@ -530,18 +494,14 @@
       },
       "is_junction": true,
       "position_fb": {
-        "x": 795.0233563450396,
-        "y": 71.12910933460653
+        "x": 862.595,
+        "y": -97.018
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 454.4,
-        "y": 25.177
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "LV1",
@@ -562,18 +522,14 @@
       },
       "is_junction": true,
       "position_fb": {
-        "x": 455.8750000000001,
-        "y": 300.525
+        "x": 756.033,
+        "y": -31.929
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 365.237,
-        "y": 102.23
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "LV2",
@@ -594,18 +550,14 @@
       },
       "is_junction": true,
       "position_fb": {
-        "x": 627.3125000000002,
-        "y": 282.28749999999997
+        "x": 786.031,
+        "y": -31.564
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 395.181,
-        "y": 100.395
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "J_9535f4",
@@ -617,18 +569,14 @@
       "component_part_number": "Junction",
       "is_junction": true,
       "position_fb": {
-        "x": 106.70809307280598,
-        "y": 303.84131021953397
+        "x": -333.918,
+        "y": -21.577
       },
       "orientation": "down",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": -724.761,
-        "y": 100.218
-      }
+      "dxf_scale": 1.0
     },
     {
       "node_id": "J_63f5bd",
@@ -640,18 +588,14 @@
       "component_part_number": "Junction",
       "is_junction": true,
       "position_fb": {
-        "x": 1127.5878958791504,
-        "y": 255.74776012111994
+        "x": 1098.792,
+        "y": -37.198
       },
       "orientation": "front",
       "rotation": 0.0,
       "auto_rotate": true,
       "dxf_path": "",
-      "dxf_scale": 1.0,
-      "formboard_position_2d": {
-        "x": 708.048,
-        "y": 102.572
-      }
+      "dxf_scale": 1.0
     }
   ],
   "bundles": [
@@ -876,7 +820,6 @@
       ],
       "fixtures": []
     },
-    
     {
       "bundle_id": "BUN-58AF",
       "start_node_id": "z_F2DC",
@@ -928,7 +871,6 @@
       ],
       "fixtures": []
     },
-    
     {
       "bundle_id": "BUN-6A31",
       "start_node_id": "J_63f5bd",
@@ -1440,5 +1382,28 @@
     }
   ],
   "reference_pdf": null,
-  "twisted_pairs": []
+  "twisted_pairs": [],
+  "formboard_sheet": {
+    "preset_name": "2500x600",
+    "width_mm": 2500.0,
+    "height_mm": 600.0,
+    "origin_x": -450.0,
+    "origin_y": -350.0,
+    "margins": {
+      "top": 50.0,
+      "right": 50.0,
+      "bottom": 50.0,
+      "left": 50.0
+    },
+    "snap_to_margin": false,
+    "grid_size_mm": 10.0,
+    "visible": true,
+    "tiling": {
+      "enabled": false,
+      "tile_width_mm": 841.0,
+      "tile_height_mm": 594.0,
+      "overlap_mm": 15.0
+    },
+    "keepout_zones": []
+  }
 }

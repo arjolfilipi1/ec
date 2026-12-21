@@ -1,7 +1,7 @@
 from PyQt5.QtWidgets import (
  QGraphicsRectItem,QGraphicsTextItem, QGraphicsItem,QGraphicsItemGroup,QStyle,QFormLayout, QComboBox, QDoubleSpinBox,
     QCheckBox, QDialogButtonBox, QGraphicsPolygonItem,QApplication,QGraphicsPixmapItem,QDialog,QGraphicsPathItem,QGraphicsEllipseItem,
-    QGraphicsLineItem,QMenu,QInputDialog
+    QGraphicsLineItem,QMenu,QInputDialog,QLineEdit
  )
 from PyQt5.QtCore import Qt, QPointF, QRectF
 from PyQt5.QtGui import QPen, QBrush, QColor, QFont, QWheelEvent, QPainter, QPixmap, QTransform, QPolygonF, QPainterPath, QImage
@@ -1110,7 +1110,7 @@ class BranchLabelItem(QGraphicsTextItem):
             hook(self, hovered)
         if getattr(canvas, "_debug_labels", False):
             print(self.debug_info())
-        print(self.debug_info())
+        
 
     def hoverEnterEvent(self, event):
         self._set_hovered(True)
@@ -1174,7 +1174,8 @@ class BundleGraphicsItem(QGraphicsLineItem):
         if getattr(self, "editor", None) is not None:
             try:
                 self.editor.hide()
-                self.editor.deleteLater()
+                if getattr(self.editor, "deleteLater", None) is not None:
+                    self.editor.deleteLater()
             except RuntimeError:
                 pass
             self.editor = None
